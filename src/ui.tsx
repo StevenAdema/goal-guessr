@@ -5,8 +5,8 @@ import type { PublicPlayer, VoteRevealPlayer } from '../shared/types.js';
 
 export function Logo({ compact = false }: { compact?: boolean }) {
   return (
-    <div className={`logo ${compact ? 'logo-compact' : ''}`} aria-label="Goal Panic!">
-      <span className="logo-goal">GOAL</span><span className="logo-panic">PANIC</span><span className="logo-bang">!</span>
+    <div className={`logo ${compact ? 'logo-compact' : ''}`} aria-label="Goal Guessr">
+      <span>GOAL GUESSR</span>
     </div>
   );
 }
@@ -48,10 +48,11 @@ export function PlayerChip({ player, compact = false }: { player: Pick<PublicPla
   );
 }
 
-export function Icon({ name, size = 24 }: { name: 'goal' | 'miss' | 'sound' | 'mute' | 'fullscreen' | 'pause' | 'play' | 'skip' | 'users' | 'trophy' | 'tv' | 'wifi' | 'close'; size?: number }) {
+export function Icon({ name, size = 24 }: { name: 'goal' | 'miss' | 'cheer' | 'boo' | 'sound' | 'mute' | 'fullscreen' | 'pause' | 'play' | 'skip' | 'users' | 'trophy' | 'tv' | 'wifi' | 'close'; size?: number }) {
   const common = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
-  if (name === 'goal') return <svg {...common}><path d="M3 20V6h18v14M3 20h18" /><path d="M8 6v14M12 6v14M16 6v14M3 11h18M3 16h18" strokeWidth="1.1" /></svg>;
+  if (name === 'goal') return <svg {...common}><circle cx="12" cy="12" r="9" /><path d="m12 8 3.5 2.5-1.3 4.1H9.8l-1.3-4.1L12 8Z" fill="currentColor" strokeWidth="1.2" /><path d="M12 8V3m3.5 7.5 4.7-1.6m-6 5.7 2.9 4.5m-7.3-4.5-2.9 4.5m1.6-8.6L3.8 8.9" strokeWidth="1.4" /></svg>;
   if (name === 'miss') return <svg {...common}><circle cx="12" cy="12" r="8" /><path d="m8.5 8.5 7 7m0-7-7 7" /></svg>;
+  if (name === 'cheer' || name === 'boo') return <svg {...common} aria-hidden="true"><g transform={name === 'boo' ? 'rotate(180 12 12)' : undefined}><path d="M7 10v10M15 5.6 14 10h5a2 2 0 0 1 2 2.4l-1.4 6a2 2 0 0 1-2 1.6H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2h2l5-6c1-1 3.5-.2 3 1.6Z" /></g></svg>;
   if (name === 'sound') return <svg {...common}><path d="M4 10v4h4l5 4V6L8 10H4Z" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7 7 0 0 1 0 11" /></svg>;
   if (name === 'mute') return <svg {...common}><path d="M4 10v4h4l5 4V6L8 10H4Z" /><path d="m17 9 4 4m0-4-4 4" /></svg>;
   if (name === 'fullscreen') return <svg {...common}><path d="M8 3H3v5m13-5h5v5M8 21H3v-5m18 0v5h-5" /></svg>;

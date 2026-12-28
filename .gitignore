@@ -208,7 +208,7 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
-# Node / GOAL PANIC local runtime
+# Node / GOAL GUESSR local runtime
 node_modules/
 dist/
 .DS_Store

@@ -1,8 +1,11 @@
-# GOAL PANIC!
+# GOAL GUESSR
 
-GOAL PANIC! is a local, living-room football prediction party game. The television plays each replay; everyone else joins from a phone and decides whether the shot goes in.
+GOAL GUESSR is a local, living-room football prediction party game. The television plays each replay; everyone else joins from a phone and decides whether the shot goes in.
 
-No accounts, internet connection, cloud service, or database is used while playing.
+No accounts, cloud service, or database are required. An internet connection is needed for the initial dependency installation, but not during play.
+
+- [Player and host guide](docs/playing.md): preparing clips, joining, match settings, scoring, and troubleshooting.
+- [Technical guide](docs/technical.md): architecture, game states, networking, session recovery, and development.
 
 ## Start a match
 
@@ -23,14 +26,14 @@ No accounts, internet connection, cloud service, or database is used while playi
 
 5. Players scan the QR code, or enter the terminal's **Player join URL** on a phone connected to the same Wi-Fi.
 
-The server prints the detected LAN address and the number of clips it found every time it starts. Host controls are accepted only from the computer running the server (loopback or its own LAN interface); phones cannot become hosts.
+`npm start` builds the frontend and launches the server. At startup, the server prints the detected LAN address and the regular and bonus clip counts. Host controls are accepted only from the computer running the server; phones join as players. To use a different port, run `PORT=3001 npm start` and use the URLs printed in the terminal.
 
 ## Video names
 
-Use this exact filename format:
+Use this filename format (`b_` is optional):
 
 ```text
-{outcome}_{player}_{pauseTimestamp}.mp4
+[b_]{outcome}_{player}_{pauseTimestamp}.mp4
 ```
 
 Examples:
@@ -39,27 +42,34 @@ Examples:
 g_salah_3.82.mp4
 m_van_persie_6.32.mp4
 g_bruno_fernandes_4.15.mp4
+b_g_salah_3.82.mp4
+b_m_van_persie_6.32.mp4
 ```
 
 - `g` means the shot is a goal; `m` means no goal.
-- The final number is the point in seconds where playback freezes for voting.
+- Add `b_` before `g_` or `m_` for a double-points bonus clip. Bonus clips are not used in regular rounds.
+- The final number is the point in seconds where playback freezes for voting. It must be greater than zero and before the end of the video.
 - Player names may contain underscores and are displayed nicely (`van_persie` becomes `Van Persie`).
 - Invalid filenames are ignored and reported at startup.
 
-Clips never leave the host display: the server sends the TV an opaque video URL with HTTP range support, and phone controllers only receive game state.
+The host browser receives an opaque video URL with HTTP range support; the player controller receives game state and does not request video. The video endpoint is intended for a trusted home network and is not an authenticated media service.
 
 ## Playing
 
-In the lobby, choose 5, 10, 15, 20, or all available replays. The game shuffles clips without replacement, waits for the TV to buffer each clip, counts down, then freezes at its configured timestamp.
+In the lobby, choose 5, 10, 15, 20, or all available regular replays, plus 0–5 available bonus clips. The defaults are all regular clips and no bonus clips. Bonus clips are additional rounds played at the end. The game selects as even a goal/miss mix across the whole match as the library and selected counts allow, then shuffles each group without replacement.
 
-Phones have 10 seconds to lock one prediction. Votes stay private until the split-screen reveal. Correct predictions earn exactly one point. The table appears after every round, and ties share their ranking.
+The host can adjust the voting and table durations. Before the bonus rounds, a double-points introduction lasts for the chosen voting duration. Phones have 10 seconds by default to lock one prediction; votes stay private until the split-screen reveal. Correct predictions earn one point in regular rounds and two in bonus rounds. Accuracy is correct predictions divided by completed rounds, including missed votes, regardless of points. Ties share their ranking.
+
+During the resumed clip, round result, and leaderboard, players can tap **CHEER** or **BOO** as often as they like. Small, silent icons rise briefly on the TV.
+
+After the last round, Relegated, Hot Streak, and Clairvoyent awards each appear for twice the selected table duration. The final table then reveals from the bottom up at two seconds per row. See the [playing guide](docs/playing.md#awards-and-final-results) for how the awards are chosen.
 
 TV host controls sit discreetly at the bottom-right:
 
 - mute / volume and fullscreen
 - pause/resume
 - skip a broken clip
-- skip the leaderboard
+- skip the leaderboard or an award screen
 - return to lobby (with confirmation during an active match)
 
 Host audio is synthesized locally with the Web Audio API. The first Start Match interaction unlocks sound in browsers that require a user gesture.
@@ -69,7 +79,7 @@ Host audio is synthesized locally with the Web Audio API. The first Start Match 
 To reveal local test controls on the host display:
 
 ```sh
-GOAL_PANIC_DEV=1 npm start
+GOAL_GUESSR_DEV=1 npm start
 ```
 
 The red `DEV` strip can add simulated players and manually advance every game state. Simulated players vote at randomized realistic intervals. It is off during a normal `npm start`.
@@ -82,7 +92,7 @@ npm run test:game
 npm run build
 ```
 
-`test:game` exercises the server-authoritative state machine: parsed clips, hidden outcomes, early vote closure, duplicate-vote protection, scoring, five complete rounds, Play Again, and lobby reset.
+`test:game` exercises the server-authoritative state machine, clip balancing, bonus scoring, accuracy, awards, Play Again, and lobby reset. It requires at least five correctly named regular clips in `data/videos/`.
 
 For a full local Socket.IO integration test on a normal Mac terminal, run:
 
@@ -90,13 +100,15 @@ For a full local Socket.IO integration test on a normal Mac terminal, run:
 npm run test:server
 ```
 
+The integration test starts its own server on port `3199`, requires at least five regular clips, and also checks a bonus round when a bonus clip is available. These automated checks do not play the videos in a browser; try the clips on the host display before a game.
+
 ## Wi-Fi troubleshooting
 
 - Keep the Mac and phones on the same non-guest Wi-Fi. Guest networks often block device-to-device traffic.
 - Use the exact LAN URL printed by the server. Do not use `localhost` on a phone—there it means the phone itself.
 - If the printed address is on the wrong network adapter, disconnect unused VPNs/adapters, restart the server, and use the new address.
 - If macOS asks about incoming network connections, allow Node.js. Also check that a firewall is not blocking the selected port (default `3000`).
-- A phone can refresh or momentarily lose Wi-Fi: its local session token restores its username, score, and locked vote when it reconnects.
+- While the server remains running, a phone can refresh or momentarily lose Wi-Fi: its local session token restores its username, score, and locked vote when it reconnects.
 - If a clip cannot buffer, has an invalid duration, or fails before its configured pause point, the host skips it without awarding points or crashing the match.
 
 ## Project layout
@@ -107,6 +119,7 @@ server/          Express, Socket.IO, clip scanner, authoritative game engine
 shared/          game configuration and shared view types
 data/videos/     your original local MP4 clips
 tests/           state-machine and Socket.IO smoke tests
+docs/            player and technical guides
 ```
 
-Timing, player limits, round options, and durations are centralized in `shared/config.ts`.
+Default timings, player limits, the bonus multiplier, and regular round options are in `shared/config.ts`. The selectable voting and table durations are listed in the host interface and validated by the server.

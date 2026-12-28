@@ -21,21 +21,41 @@ export type ClipView = {
   playerName: string;
   pauseAt: number;
   videoUrl: string;
+  isBonus: boolean;
+};
+
+export type AwardKind = 'RELEGATED' | 'HOT_STREAK' | 'CLAIRVOYENT';
+export type AwardView = {
+  kind: AwardKind;
+  recipients: PublicPlayer[];
+  metric: string;
+  detail: string;
 };
 
 export type HostGameState = {
   phase: GamePhase;
   paused: boolean;
   availableClips: number;
+  availableBonusClips: number;
   players: PublicPlayer[];
   roundIndex: number;
   totalRounds: number;
   selectedRoundCount: number | 'all';
+  selectedBonusCount: number;
+  bonusRoundCount: number;
+  maxPossiblePoints: number;
+  bonusIntroDeadlineAt: number | null;
+  bonusIntroRemainingMs: number | null;
   voteDurationMs: number;
   leaderboardDurationMs: number;
   leaderboardDeadlineAt: number | null;
   leaderboardRemainingMs: number | null;
   highlights: string[];
+  award: AwardView | null;
+  awardDeadlineAt: number | null;
+  awardRemainingMs: number | null;
+  finalRevealStartedAt: number | null;
+  finalRevealComplete: boolean;
   currentClip: ClipView | null;
   nextClip: ClipView | null;
   joinUrl: string;
@@ -56,8 +76,16 @@ export type PlayerGameState = {
   currentPlayerName: string | null;
   roundIndex: number;
   totalRounds: number;
+  bonusRoundCount: number;
+  isBonusRound: boolean;
+  maxPossiblePoints: number;
+  bonusIntroDeadlineAt: number | null;
+  bonusIntroRemainingMs: number | null;
   deadlineAt: number | null;
   voteDurationMs: number;
+  finalRevealStartedAt: number | null;
+  finalRevealCompleteAt: number | null;
+  finalRevealComplete: boolean;
   voteLocked: Choice | null;
   personalResult: { correct: boolean; points: number; outcome: Choice } | null;
   playerCount: number;

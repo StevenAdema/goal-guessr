@@ -10,6 +10,7 @@ export type Clip = {
   playerName: string;
   pauseAt: number;
   outcome: Choice;
+  isBonus: boolean;
 };
 
 function playerDisplayName(value: string): string {
@@ -20,39 +21,40 @@ function playerDisplayName(value: string): string {
     .join(' ');
 }
 
+export function parseClipFilename(filename: string, directory: string): Clip | null {
+  const match = /^(b_)?([gm])_(.+)_([0-9]+(?:\.[0-9]+)?)\.mp4$/i.exec(filename);
+  if (!match) return null;
+  const [, bonusPrefix, rawOutcome, rawPlayer, rawTimestamp] = match;
+  const pauseAt = Number(rawTimestamp);
+  const playerName = playerDisplayName(rawPlayer);
+  if (!Number.isFinite(pauseAt) || pauseAt <= 0 || !playerName.trim()) return null;
+  return {
+    id: randomUUID().replaceAll('-', ''),
+    filePath: resolve(directory, filename),
+    filename,
+    playerName,
+    pauseAt,
+    outcome: rawOutcome.toLowerCase() === 'g' ? 'goal' : 'no_goal',
+    isBonus: Boolean(bonusPrefix),
+  };
+}
+
 /** Reads only names and paths; clip outcomes never leave this module's server-side result. */
 export function scanClips(directory: string): Clip[] {
   const absoluteDirectory = resolve(directory);
   if (!existsSync(absoluteDirectory)) {
-    console.warn(`[GOAL PANIC] Video directory not found: ${absoluteDirectory}`);
+    console.warn(`[GOAL GUESSR] Video directory not found: ${absoluteDirectory}`);
     return [];
   }
 
   const clips: Clip[] = [];
   for (const filename of readdirSync(absoluteDirectory)) {
-    const match = /^([gm])_(.+)_([0-9]+(?:\.[0-9]+)?)\.mp4$/i.exec(filename);
-    if (!match) {
-      console.warn(`[GOAL PANIC] Ignoring malformed video filename: ${filename}`);
-      continue;
-    }
-
-    const [, rawOutcome, rawPlayer, rawTimestamp] = match;
-    const pauseAt = Number(rawTimestamp);
-    if (!Number.isFinite(pauseAt) || pauseAt <= 0 || !rawPlayer.trim()) {
-      console.warn(`[GOAL PANIC] Ignoring invalid video metadata: ${filename}`);
-      continue;
-    }
-
-    clips.push({
-      id: randomUUID().replaceAll('-', ''),
-      filePath: resolve(absoluteDirectory, filename),
-      filename,
-      playerName: playerDisplayName(rawPlayer),
-      pauseAt,
-      outcome: rawOutcome.toLowerCase() === 'g' ? 'goal' : 'no_goal',
-    });
+    const clip = parseClipFilename(filename, absoluteDirectory);
+    if (!clip) { console.warn(`[GOAL GUESSR] Ignoring malformed video filename or metadata: ${filename}`); continue; }
+    clips.push(clip);
   }
 
-  console.log(`[GOAL PANIC] Found ${clips.length} playable video clip${clips.length === 1 ? '' : 's'}.`);
+  const bonusCount = clips.filter((clip) => clip.isBonus).length;
+  console.log(`[GOAL GUESSR] Found ${clips.length - bonusCount} regular and ${bonusCount} bonus video clips.`);
   return clips;
 }

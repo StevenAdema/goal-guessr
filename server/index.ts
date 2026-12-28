@@ -15,7 +15,7 @@ const distDirectory = resolve(rootDirectory, 'dist');
 const clips = scanClips(resolve(rootDirectory, GAME_CONFIG.videoDirectory));
 const clipsById = new Map(clips.map((clip) => [clip.id, clip]));
 const hostSecret = randomBytes(32).toString('hex');
-const devMode = process.env.GOAL_PANIC_DEV === '1';
+const devMode = process.env.GOAL_GUESSR_DEV === '1' || process.env.GOAL_PANIC_DEV === '1';
 
 const interfaces = networkInterfaces();
 const localNetworkAddresses = new Set<string>(['127.0.0.1', '::1', 'localhost']);
@@ -189,6 +189,16 @@ io.on('connection', (socket) => {
     callback?.(game.castVote(role.playerId, choice));
   });
 
+  socket.on('player:reaction', (reaction: unknown, callback?: (result: { ok: boolean }) => void) => {
+    const role = roles.get(socket.id);
+    if (!role || role.kind !== 'player' || !game.canReact(role.playerId) || (reaction !== 'cheer' && reaction !== 'boo')) {
+      callback?.({ ok: false });
+      return;
+    }
+    for (const socketId of hostSockets) io.to(socketId).emit('game:reaction', reaction);
+    callback?.({ ok: true });
+  });
+
   socket.on('host:set-timing', (value: unknown, callback?: (result: { ok: boolean; error?: string }) => void) => {
     if (!requireHost(socket)) return callback?.({ ok: false, error: 'Host permission required.' });
     callback?.(game.setTiming(value));
@@ -196,6 +206,10 @@ io.on('connection', (socket) => {
   socket.on('host:set-round-count', (value: unknown, callback?: (result: { ok: boolean; error?: string }) => void) => {
     if (!requireHost(socket)) return callback?.({ ok: false, error: 'Host permission required.' });
     callback?.(game.setRoundCount(value));
+  });
+  socket.on('host:set-bonus-count', (value: unknown, callback?: (result: { ok: boolean; error?: string }) => void) => {
+    if (!requireHost(socket)) return callback?.({ ok: false, error: 'Host permission required.' });
+    callback?.(game.setBonusCount(value));
   });
   socket.on('host:start-game', (callback?: (result: { ok: boolean; error?: string }) => void) => {
     if (!requireHost(socket)) return callback?.({ ok: false, error: 'Host permission required.' });
@@ -251,14 +265,14 @@ io.on('connection', (socket) => {
 app.get('*', (_request, response) => {
   const indexPath = resolve(distDirectory, 'index.html');
   if (existsSync(indexPath)) response.sendFile(indexPath);
-  else response.status(503).send('GOAL PANIC is building. Run npm run build first.');
+  else response.status(503).send('GOAL GUESSR is building. Run npm run build first.');
 });
 
 httpServer.listen(port, '0.0.0.0', () => {
-  console.log('\n⚽ GOAL PANIC! is ready');
+  console.log('\n⚽ GOAL GUESSR is ready');
   console.log(`   Host display (this Mac): http://localhost:${port}/host`);
   console.log(`   Player join URL:         ${joinUrl}`);
-  console.log(`   Video clips available:   ${clips.length}`);
+  console.log(`   Video clips available:   ${clips.filter((clip) => !clip.isBonus).length} regular, ${clips.filter((clip) => clip.isBonus).length} bonus`);
   if (devMode) console.log('   Development controls: ON');
   console.log('');
 });

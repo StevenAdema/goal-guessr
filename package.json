@@ -1,5 +1,5 @@
 {
-  "name": "goal-panic",
+  "name": "goal-guessr",
   "version": "1.0.0",
   "private": true,
   "description": "A local multiplayer football prediction party game.",
@@ -9,7 +9,7 @@
     "build": "vite build",
     "start": "npm run build && tsx server/index.ts",
     "typecheck": "tsc --noEmit",
-    "test:game": "tsx tests/game-engine.ts",
+    "test:game": "tsx tests/game-engine.ts && tsx tests/awards.ts && tsx tests/bonus-rounds.ts",
     "test:server": "tsx tests/server-smoke.ts"
   },
   "dependencies": {

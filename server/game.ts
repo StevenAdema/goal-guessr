@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { AVATARS, GAME_CONFIG, type AvatarStyle, type Choice, type GamePhase } from '../shared/config.js';
+import { AVATARS, GAME_CONFIG, REACTION_PHASES, type AvatarStyle, type Choice, type GamePhase } from '../shared/config.js';
 import type { Clip } from './clips.js';
 import type { ClipView, HostGameState, JoinResponse, PlayerGameState, PublicPlayer, VoteRevealPlayer } from '../shared/types.js';
+import { calculateAwards, type RoundHistory } from './awards.js';
+import { selectBalancedClips } from './clip-selection.js';
 
-type TimerAction = 'countdown-end' | 'voting-end' | 'vote-reveal-end' | 'result-end' | 'leaderboard-end';
+type TimerAction = 'countdown-end' | 'voting-end' | 'vote-reveal-end' | 'result-end' | 'leaderboard-end' | 'bonus-intro-end' | 'award-end' | 'final-reveal-complete';
+const awardPhases: GamePhase[] = ['AWARD_RELEGATED', 'AWARD_HOT_STREAK', 'AWARD_CLAIRVOYENT'];
 
 type PlayerRecord = {
   id: string;
@@ -29,15 +32,6 @@ type ScheduledTimer = {
   handle: NodeJS.Timeout;
 };
 
-const shuffle = <T,>(source: T[]): T[] => {
-  const result = [...source];
-  for (let index = result.length - 1; index > 0; index -= 1) {
-    const other = Math.floor(Math.random() * (index + 1));
-    [result[index], result[other]] = [result[other], result[index]];
-  }
-  return result;
-};
-
 const validSessionToken = (value: unknown): value is string =>
   typeof value === 'string' && value.length >= 16 && value.length <= 128;
 
@@ -56,6 +50,8 @@ export class GameEngine {
   private phase: GamePhase = 'LOBBY';
   private paused = false;
   private selectedRoundCount: number | 'all' = 'all';
+  private selectedBonusCount = 0;
+  private bonusIntroShown = false;
   private rounds: Clip[] = [];
   private roundIndex = 0;
   private currentClip: Clip | null = null;
@@ -68,7 +64,9 @@ export class GameEngine {
   private roundScored = false;
   private voteDurationMs: number = GAME_CONFIG.voteDurationMs;
   private leaderboardDurationMs: number = GAME_CONFIG.leaderboardDurationMs;
-  private history: { correct: string[]; minority: string[]; split: boolean }[] = [];
+  private history: RoundHistory[] = [];
+  private finalRevealStartedAt: number | null = null;
+  private finalRevealComplete = false;
 
   setTiming(value: unknown): { ok: boolean; error?: string } {
     if (this.phase !== 'LOBBY' || !value || typeof value !== 'object') return { ok: false, error: 'Settings can only be changed in the lobby.' };
@@ -87,6 +85,10 @@ export class GameEngine {
 
   getPhase(): GamePhase {
     return this.phase;
+  }
+
+  canReact(playerId: string): boolean {
+    return !this.paused && REACTION_PHASES.includes(this.phase) && Boolean(this.players.get(playerId)?.connected);
   }
 
   setJersey(playerId: string, value: unknown): { ok: boolean; error?: string } {
@@ -180,7 +182,7 @@ export class GameEngine {
     if (this.phase !== 'LOBBY') return { ok: false, error: 'Round settings are locked once play begins.' };
     if (value === 'all') {
       this.selectedRoundCount = 'all';
-    } else if (typeof value === 'number' && GAME_CONFIG.roundOptions.includes(value as 5 | 10 | 15 | 20) && value <= this.clips.length) {
+    } else if (typeof value === 'number' && GAME_CONFIG.roundOptions.includes(value as 5 | 10 | 15 | 20) && value <= this.regularClipCount()) {
       this.selectedRoundCount = value;
     } else {
       return { ok: false, error: 'That round count is unavailable.' };
@@ -189,19 +191,30 @@ export class GameEngine {
     return { ok: true };
   }
 
+  setBonusCount(value: unknown): { ok: boolean; error?: string } {
+    if (this.phase !== 'LOBBY') return { ok: false, error: 'Round settings are locked once play begins.' };
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > GAME_CONFIG.maxBonusClips || value > this.bonusClipCount()) return { ok: false, error: 'That bonus clip count is unavailable.' };
+    this.selectedBonusCount = value;
+    this.onChange();
+    return { ok: true };
+  }
+
   startGame(): { ok: boolean; error?: string } {
     if (this.phase !== 'LOBBY') return { ok: false, error: 'A game is already underway.' };
-    if (!this.clips.length) return { ok: false, error: 'Add valid MP4 clips to data/videos before starting.' };
+    if (!this.regularClipCount() && !this.selectedBonusCount) return { ok: false, error: 'Add regular clips or select available bonus clips before starting.' };
     if (![...this.players.values()].some((player) => player.connected)) return { ok: false, error: 'At least one connected player is needed.' };
 
-    const requested = this.selectedRoundCount === 'all' ? this.clips.length : this.selectedRoundCount;
-    this.rounds = shuffle(this.clips).slice(0, requested);
+    const requested = this.selectedRoundCount === 'all' ? this.regularClipCount() : this.selectedRoundCount;
+    this.rounds = selectBalancedClips(this.clips, requested, this.selectedBonusCount);
     this.roundIndex = 0;
+    this.bonusIntroShown = false;
     this.history = [];
+    this.finalRevealStartedAt = null;
+    this.finalRevealComplete = false;
     for (const player of this.players.values()) this.resetPlayerScore(player);
     this.recalculateRanks();
     this.message = null;
-    this.beginRound();
+    this.beginNextRoundOrIntro();
     return { ok: true };
   }
 
@@ -276,7 +289,7 @@ export class GameEngine {
   }
 
   skipCurrentClip(message = 'Host skipped this clip.'): { ok: boolean; error?: string } {
-    if (this.phase === 'LOBBY' || this.phase === 'FINAL_RESULTS' || !this.currentClip) return { ok: false, error: 'There is no active clip to skip.' };
+    if (!['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VOTE_REVEAL', 'VIDEO_RESUMING'].includes(this.phase) || !this.currentClip) return { ok: false, error: 'There is no active clip to skip.' };
     this.clearScheduled();
     this.clearBotTimers();
     this.paused = false;
@@ -285,34 +298,38 @@ export class GameEngine {
     this.rounds.splice(this.roundIndex, 1);
     if (!this.rounds.length || this.roundIndex >= this.rounds.length) {
       this.currentClip = null;
-      this.phase = 'FINAL_RESULTS';
       this.deadlineAt = null;
       this.countdownEndsAt = null;
-      this.onChange();
+      this.beginAwards();
       return { ok: true };
     }
-    this.beginRound();
+    this.beginNextRoundOrIntro();
     return { ok: true };
   }
 
   skipLeaderboard(): { ok: boolean } {
-    if (this.phase !== 'LEADERBOARD' || this.paused) return { ok: false };
+    if ((this.phase !== 'LEADERBOARD' && !awardPhases.includes(this.phase)) || this.paused) return { ok: false };
     this.clearScheduled();
-    this.advanceAfterLeaderboard();
+    if (this.phase === 'LEADERBOARD') this.advanceAfterLeaderboard();
+    else this.advanceAward();
     return { ok: true };
   }
 
   playAgain(): { ok: boolean; error?: string } {
     if (this.phase !== 'FINAL_RESULTS') return { ok: false, error: 'Finish the current game first.' };
+    if (!this.finalRevealComplete) return { ok: false, error: 'Wait for the final table to finish revealing.' };
     this.history = [];
+    this.finalRevealStartedAt = null;
+    this.finalRevealComplete = false;
     for (const player of this.players.values()) this.resetPlayerScore(player);
     this.recalculateRanks();
     this.message = null;
-    const requested = this.selectedRoundCount === 'all' ? this.clips.length : Math.min(this.selectedRoundCount, this.clips.length);
-    this.rounds = shuffle(this.clips).slice(0, requested);
+    const requested = this.selectedRoundCount === 'all' ? this.regularClipCount() : Math.min(this.selectedRoundCount, this.regularClipCount());
+    this.rounds = selectBalancedClips(this.clips, requested, this.selectedBonusCount);
     if (!this.rounds.length) return { ok: false, error: 'There are no clips available.' };
     this.roundIndex = 0;
-    this.beginRound();
+    this.bonusIntroShown = false;
+    this.beginNextRoundOrIntro();
     return { ok: true };
   }
 
@@ -328,6 +345,10 @@ export class GameEngine {
     this.deadlineAt = null;
     this.countdownEndsAt = null;
     this.message = null;
+    this.history = [];
+    this.finalRevealStartedAt = null;
+    this.finalRevealComplete = false;
+    this.bonusIntroShown = false;
     for (const player of this.players.values()) this.resetPlayerScore(player);
     this.recalculateRanks();
     this.onChange();
@@ -375,6 +396,9 @@ export class GameEngine {
         this.phase = 'VIDEO_PLAYING';
         this.onChange();
         break;
+      case 'BONUS_INTRO':
+        this.beginRound();
+        break;
       case 'VIDEO_PLAYING':
         this.beginVoting();
         break;
@@ -389,12 +413,15 @@ export class GameEngine {
         this.hostVideoEnded(this.currentClip?.id);
         break;
       case 'ROUND_RESULT':
-        this.phase = 'LEADERBOARD';
-        this.schedule('leaderboard-end', this.leaderboardDurationMs);
-        this.onChange();
+        this.advanceAfterResult();
         break;
       case 'LEADERBOARD':
         this.advanceAfterLeaderboard();
+        break;
+      case 'AWARD_RELEGATED':
+      case 'AWARD_HOT_STREAK':
+      case 'AWARD_CLAIRVOYENT':
+        this.advanceAward();
         break;
       case 'FINAL_RESULTS':
         break;
@@ -405,21 +432,33 @@ export class GameEngine {
   hostState(joinUrl: string): HostGameState {
     const resultVisible = this.phase === 'ROUND_RESULT' || this.phase === 'LEADERBOARD' || this.phase === 'FINAL_RESULTS';
     const revealVisible = this.phase === 'VOTE_REVEAL';
+    const awardIndex = awardPhases.indexOf(this.phase);
     return {
       phase: this.phase,
       paused: this.paused,
-      availableClips: this.clips.length,
+      availableClips: this.regularClipCount(),
+      availableBonusClips: this.bonusClipCount(),
       players: this.rankedPlayers().map((player) => this.publicPlayer(player)),
       roundIndex: this.roundIndex,
       totalRounds: this.rounds.length,
       selectedRoundCount: this.selectedRoundCount,
+      selectedBonusCount: this.selectedBonusCount,
+      bonusRoundCount: this.rounds.filter((clip) => clip.isBonus).length,
+      maxPossiblePoints: this.maximumPoints(),
+      bonusIntroDeadlineAt: this.phase === 'BONUS_INTRO' && !this.paused ? this.scheduled?.at ?? null : null,
+      bonusIntroRemainingMs: this.phase === 'BONUS_INTRO' && this.paused ? this.pausedAction?.remaining ?? null : null,
       voteDurationMs: this.voteDurationMs,
       leaderboardDurationMs: this.leaderboardDurationMs,
       leaderboardDeadlineAt: this.phase === 'LEADERBOARD' && !this.paused ? this.scheduled?.at ?? null : null,
       leaderboardRemainingMs: this.phase === 'LEADERBOARD' && this.paused ? this.pausedAction?.remaining ?? null : null,
       highlights: this.phase === 'FINAL_RESULTS' ? this.getHighlights() : [],
+      award: awardIndex >= 0 ? calculateAwards(this.rankedPlayers().map((player) => this.publicPlayer(player)), this.history)[awardIndex] : null,
+      awardDeadlineAt: awardIndex >= 0 && !this.paused ? this.scheduled?.at ?? null : null,
+      awardRemainingMs: awardIndex >= 0 && this.paused ? this.pausedAction?.remaining ?? null : null,
+      finalRevealStartedAt: this.finalRevealStartedAt,
+      finalRevealComplete: this.finalRevealComplete,
       currentClip: this.clipView(this.currentClip),
-      nextClip: this.clipView(this.rounds[this.roundIndex + 1] ?? null),
+      nextClip: this.clipView(this.rounds[this.roundIndex + (this.phase === 'BONUS_INTRO' ? 0 : 1)] ?? null),
       joinUrl,
       deadlineAt: this.deadlineAt,
       countdownEndsAt: this.countdownEndsAt,
@@ -444,8 +483,16 @@ export class GameEngine {
       currentPlayerName: this.currentClip?.playerName ?? null,
       roundIndex: this.roundIndex,
       totalRounds: this.rounds.length,
+      bonusRoundCount: this.rounds.filter((clip) => clip.isBonus).length,
+      isBonusRound: this.currentClip?.isBonus ?? false,
+      maxPossiblePoints: this.maximumPoints(),
+      bonusIntroDeadlineAt: this.phase === 'BONUS_INTRO' && !this.paused ? this.scheduled?.at ?? null : null,
+      bonusIntroRemainingMs: this.phase === 'BONUS_INTRO' && this.paused ? this.pausedAction?.remaining ?? null : null,
       deadlineAt: this.deadlineAt,
       voteDurationMs: this.voteDurationMs,
+      finalRevealStartedAt: this.finalRevealStartedAt,
+      finalRevealCompleteAt: this.finalRevealStartedAt === null ? null : this.finalRevealStartedAt + GAME_CONFIG.finalRevealLeadMs + Math.max(0, this.players.size - 1) * GAME_CONFIG.finalRevealRowMs,
+      finalRevealComplete: this.finalRevealComplete,
       voteLocked: this.phase === 'VOTING' ? player?.vote ?? null : null,
       personalResult: resultVisible ? player?.lastRoundResult ?? null : null,
       playerCount: this.players.size,
@@ -466,6 +513,22 @@ export class GameEngine {
       player.lastRoundResult = null;
     }
     this.onChange();
+  }
+
+  private beginNextRoundOrIntro(): void {
+    if (this.rounds[this.roundIndex]?.isBonus && !this.bonusIntroShown) {
+      this.clearScheduled();
+      this.clearBotTimers();
+      this.bonusIntroShown = true;
+      this.currentClip = null;
+      this.phase = 'BONUS_INTRO';
+      this.deadlineAt = null;
+      this.countdownEndsAt = null;
+      this.schedule('bonus-intro-end', this.voteDurationMs);
+      this.onChange();
+      return;
+    }
+    this.beginRound();
   }
 
   private beginVoting(): void {
@@ -498,14 +561,15 @@ export class GameEngine {
     const voters = [...this.players.values()].filter((player) => player.vote);
     const correctVoters = voters.filter((player) => player.vote === this.currentClip!.outcome);
     const otherCount = voters.length - correctVoters.length;
-    this.history.push({ correct: correctVoters.map((player) => player.id), minority: correctVoters.length > 0 && correctVoters.length < otherCount ? correctVoters.map((player) => player.id) : [], split: voters.length > 0 && correctVoters.length === otherCount });
+    this.history.push({ correct: correctVoters.map((player) => player.id), incorrectCount: otherCount, minority: correctVoters.length > 0 && correctVoters.length < otherCount ? correctVoters.map((player) => player.id) : [], split: voters.length > 0 && correctVoters.length === otherCount });
     for (const player of this.players.values()) player.previousRank = player.rank;
     for (const player of this.players.values()) {
       const correct = player.vote === this.currentClip.outcome;
       if (correct) {
-        player.score += 1;
+        const points = this.currentClip.isBonus ? GAME_CONFIG.bonusPointMultiplier : 1;
+        player.score += points;
         player.correct += 1;
-        player.lastRoundResult = { correct: true, points: 1, outcome: this.currentClip.outcome };
+        player.lastRoundResult = { correct: true, points, outcome: this.currentClip.outcome };
       } else if (player.vote) {
         player.incorrect += 1;
         player.lastRoundResult = { correct: false, points: 0, outcome: this.currentClip.outcome };
@@ -533,14 +597,47 @@ export class GameEngine {
     this.clearScheduled();
     this.roundIndex += 1;
     if (this.roundIndex >= this.rounds.length) {
-      this.phase = 'FINAL_RESULTS';
       this.currentClip = null;
       this.deadlineAt = null;
       this.countdownEndsAt = null;
-      this.onChange();
+      this.beginAwards();
       return;
     }
-    this.beginRound();
+    this.beginNextRoundOrIntro();
+  }
+
+  private advanceAfterResult(): void {
+    if (this.roundIndex + 1 >= this.rounds.length) {
+      this.currentClip = null;
+      this.beginAwards();
+      return;
+    }
+    this.phase = 'LEADERBOARD';
+    this.schedule('leaderboard-end', this.leaderboardDurationMs);
+    this.onChange();
+  }
+
+  private beginAwards(): void {
+    this.phase = 'AWARD_RELEGATED';
+    this.finalRevealStartedAt = null;
+    this.finalRevealComplete = false;
+    this.schedule('award-end', this.leaderboardDurationMs * GAME_CONFIG.awardDurationMultiplier);
+    this.onChange();
+  }
+
+  private advanceAward(): void {
+    const index = awardPhases.indexOf(this.phase);
+    if (index < 0) return;
+    if (index < awardPhases.length - 1) {
+      this.phase = awardPhases[index + 1];
+      this.schedule('award-end', this.leaderboardDurationMs * GAME_CONFIG.awardDurationMultiplier);
+    } else {
+      this.phase = 'FINAL_RESULTS';
+      this.finalRevealStartedAt = Date.now();
+      this.finalRevealComplete = false;
+      this.schedule('final-reveal-complete', GAME_CONFIG.finalRevealLeadMs + Math.max(0, this.players.size - 1) * GAME_CONFIG.finalRevealRowMs);
+    }
+    this.onChange();
   }
 
   private schedule(action: TimerAction, delay: number): void {
@@ -578,12 +675,22 @@ export class GameEngine {
         return;
       case 'result-end':
         if (this.phase !== 'ROUND_RESULT') return;
-        this.phase = 'LEADERBOARD';
-        this.schedule('leaderboard-end', this.leaderboardDurationMs);
-        this.onChange();
+        this.advanceAfterResult();
         return;
       case 'leaderboard-end':
         if (this.phase === 'LEADERBOARD') this.advanceAfterLeaderboard();
+        return;
+      case 'bonus-intro-end':
+        if (this.phase === 'BONUS_INTRO') this.beginRound();
+        return;
+      case 'award-end':
+        if (awardPhases.includes(this.phase)) this.advanceAward();
+        return;
+      case 'final-reveal-complete':
+        if (this.phase === 'FINAL_RESULTS') {
+          this.finalRevealComplete = true;
+          this.onChange();
+        }
         return;
     }
   }
@@ -647,8 +754,12 @@ export class GameEngine {
 
   private clipView(clip: Clip | null): ClipView | null {
     if (!clip) return null;
-    return { id: clip.id, playerName: clip.playerName, pauseAt: clip.pauseAt, videoUrl: `/api/video/${clip.id}` };
+    return { id: clip.id, playerName: clip.playerName, pauseAt: clip.pauseAt, videoUrl: `/api/video/${clip.id}`, isBonus: clip.isBonus };
   }
+
+  private regularClipCount(): number { return this.clips.filter((clip) => !clip.isBonus).length; }
+  private bonusClipCount(): number { return this.clips.filter((clip) => clip.isBonus).length; }
+  private maximumPoints(): number { return this.rounds.reduce((total, clip) => total + (clip.isBonus ? GAME_CONFIG.bonusPointMultiplier : 1), 0); }
 
   private revealPlayer(player: PlayerRecord): VoteRevealPlayer {
     return { id: player.id, name: player.name, avatar: player.avatar, connected: player.connected };

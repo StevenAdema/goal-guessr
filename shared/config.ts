@@ -1,11 +1,16 @@
 export const GAME_CONFIG = {
   port: Number(process.env.PORT ?? 3000),
   maxPlayers: 15,
+  maxBonusClips: 5,
+  bonusPointMultiplier: 2,
   voteDurationMs: 10_000,
   voteRevealDurationMs: 3_000,
   resultDurationMs: 3_000,
   leaderboardDurationMs: 7_000,
+  awardDurationMultiplier: 2,
   countdownDurationMs: 3_000,
+  finalRevealLeadMs: 2_000,
+  finalRevealRowMs: 2_000,
   videoLoadTimeoutMs: 15_000,
   reconnectGraceMs: 60_000,
   roundOptions: [5, 10, 15, 20] as const,
@@ -21,9 +26,16 @@ export type GamePhase =
   | 'VIDEO_RESUMING'
   | 'ROUND_RESULT'
   | 'LEADERBOARD'
+  | 'BONUS_INTRO'
+  | 'AWARD_RELEGATED'
+  | 'AWARD_HOT_STREAK'
+  | 'AWARD_CLAIRVOYENT'
   | 'FINAL_RESULTS';
 
 export type Choice = 'goal' | 'no_goal';
+export type Reaction = 'cheer' | 'boo';
+
+export const REACTION_PHASES: readonly GamePhase[] = ['VIDEO_RESUMING', 'ROUND_RESULT', 'LEADERBOARD'];
 
 export type AvatarStyle = {
   base: string;
