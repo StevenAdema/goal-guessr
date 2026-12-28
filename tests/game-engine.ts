@@ -9,11 +9,29 @@ const clips = scanClips(resolve(process.cwd(), 'data/videos')).filter((clip) => 
 assert.ok(clips.length >= 5, 'expected at least five valid clips');
 assert.ok(clips.every((clip) => clip.playerName && clip.pauseAt > 0), 'clip metadata should be parsed');
 
+const oneRound = new GameEngine(clips, () => {}, true);
+const solo = oneRound.joinPlayer('one-round-controller-token-001', 'Solo');
+assert.ok(solo.ok);
+assert.equal(oneRound.setRoundCount(1).ok, true, 'one regular round can be selected');
+assert.equal(oneRound.setRoundCount(2).ok, false, 'unlisted round counts remain invalid');
+assert.equal(oneRound.startGame().ok, true);
+assert.equal(oneRound.hostState('test').totalRounds, 1);
+oneRound.devAdvance(); oneRound.devAdvance();
+const firstClip = clips.find((clip) => clip.id === oneRound.hostState('test').currentClip?.id);
+assert.ok(firstClip);
+assert.equal(oneRound.castVote(solo.player.id, firstClip.outcome).ok, true);
+oneRound.devAdvance(); oneRound.devAdvance(); oneRound.devAdvance();
+assert.equal(oneRound.playerState(solo.player.id).player?.score, 1);
+oneRound.devAdvance();
+assert.equal(oneRound.getPhase(), 'GAME_OVER', 'a one-round game ends after its only result');
+oneRound.returnToLobby();
+
 let changes = 0;
 const engine = new GameEngine(clips, () => { changes += 1; }, true);
 const first = engine.joinPlayer('persistent-controller-token-00001', 'Alex');
 assert.equal(first.ok, true);
 if (!first.ok) throw new Error('initial player should join');
+assert.equal(first.player.avatar.pattern, 'solid', 'players start with a solid shirt');
 const second = engine.joinPlayer('persistent-controller-token-00002', 'alex');
 assert.equal(second.ok, false, 'names are unique case-insensitively');
 assert.equal(engine.setRoundCount(5).ok, true);
@@ -37,7 +55,12 @@ for (let index = 0; index < 5; index += 1) {
   assert.equal(state.phase, 'VOTE_REVEAL', 'voting ends early when all connected players vote');
   assert.equal(state.result, null, 'the outcome stays hidden through the vote reveal');
 
-  engine.devAdvance(); // VOTE_REVEAL → VIDEO_RESUMING
+  engine.devAdvance(); // VOTE_REVEAL → VIDEO_FADE_IN
+  assert.equal(engine.hostState('http://example.local/').phase, 'VIDEO_FADE_IN');
+  assert.equal(engine.hostState('http://example.local/').result, null, 'the outcome stays hidden during the fade');
+  assert.equal(engine.hostVideoEnded(state.currentClip!.id).ok, false, 'a replay cannot score during the fade');
+  assert.equal(engine.canReact(first.player.id), false, 'reactions remain closed during the fade');
+  engine.devAdvance(); // VIDEO_FADE_IN → VIDEO_RESUMING
   assert.equal(engine.hostState('http://example.local/').phase, 'VIDEO_RESUMING');
   assert.equal(engine.canReact(first.player.id), true, 'reactions open while the video resumes');
   if (index === 0) {
@@ -60,11 +83,12 @@ for (let index = 0; index < 5; index += 1) {
     assert.equal(engine.canReact(first.player.id), true, 'reactions remain open on the table');
     engine.devAdvance();
   } else {
-    assert.equal(engine.hostState('http://example.local/').phase, 'AWARD_RELEGATED', 'the final table stays hidden until after the awards');
+    assert.equal(engine.hostState('http://example.local/').phase, 'GAME_OVER', 'game over precedes the awards');
   }
 }
 
-assert.equal(engine.hostState('http://example.local/').phase, 'AWARD_RELEGATED');
+assert.equal(engine.hostState('http://example.local/').phase, 'GAME_OVER');
+engine.devAdvance();
 assert.equal(engine.canReact(first.player.id), false, 'reactions close for awards');
 assert.equal(engine.hostState('http://example.local/').award?.kind, 'RELEGATED');
 assert.equal(engine.togglePause().paused, true);
@@ -95,18 +119,28 @@ console.log('Server-authoritative game engine test passed.');
 const timedEngine = new GameEngine([clips[0]], () => {}, true);
 const timedPlayer = timedEngine.joinPlayer('timed-controller-token-00000001', 'Timer');
 assert.ok(timedPlayer.ok);
-assert.equal(timedEngine.setTiming({ voteSeconds: 10, leaderboardSeconds: 3 }).ok, true);
+assert.equal(timedEngine.setTiming({ voteSeconds: 5, leaderboardSeconds: 3 }).ok, true);
 assert.equal(timedEngine.startGame().ok, true);
-for (let step = 0; step < 6; step += 1) timedEngine.devAdvance();
+for (let step = 0; step < 7; step += 1) timedEngine.devAdvance();
+assert.equal(timedEngine.getPhase(), 'GAME_OVER');
+const gameOverState = timedEngine.hostState('http://example.local/');
+const gameOverDuration = (gameOverState.gameOverDeadlineAt ?? 0) - Date.now();
+assert.ok(gameOverDuration > gameOverState.leaderboardDurationMs - 200 && gameOverDuration <= gameOverState.leaderboardDurationMs, 'game over uses the selected table duration');
+assert.equal(timedEngine.togglePause().paused, true);
+const gameOverRemaining = timedEngine.hostState('http://example.local/').gameOverRemainingMs;
+await new Promise((resolve) => setTimeout(resolve, 100));
+assert.equal(timedEngine.hostState('http://example.local/').gameOverRemainingMs, gameOverRemaining, 'game over timer freezes during pause');
+assert.equal(timedEngine.togglePause().paused, false);
+timedEngine.devAdvance();
 assert.equal(timedEngine.getPhase(), 'AWARD_RELEGATED');
 const deadline = timedEngine.hostState('http://example.local/').awardDeadlineAt;
-assert.ok(deadline && deadline - Date.now() > 5800 && deadline - Date.now() <= 6000, 'award lasts twice the selected table duration');
-await new Promise((resolve) => setTimeout(resolve, 6150));
+assert.ok(deadline && deadline - Date.now() > 7300 && deadline - Date.now() <= 7500, 'award lasts 1.5 times the selected voting duration');
+await new Promise((resolve) => setTimeout(resolve, 7650));
 assert.equal(timedEngine.getPhase(), 'AWARD_HOT_STREAK', 'award advances automatically');
-assert.ok((timedEngine.hostState('http://example.local/').awardDeadlineAt ?? 0) - Date.now() > 5800, 'second award also gets twice the table duration');
+assert.ok((timedEngine.hostState('http://example.local/').awardDeadlineAt ?? 0) - Date.now() > 7300, 'second award also gets 1.5 times the voting duration');
 assert.equal(timedEngine.skipLeaderboard().ok, true);
 assert.equal(timedEngine.getPhase(), 'AWARD_CLAIRVOYENT');
-assert.ok((timedEngine.hostState('http://example.local/').awardDeadlineAt ?? 0) - Date.now() > 5800, 'third award also gets twice the table duration');
+assert.ok((timedEngine.hostState('http://example.local/').awardDeadlineAt ?? 0) - Date.now() > 7300, 'third award also gets 1.5 times the voting duration');
 assert.equal(timedEngine.skipLeaderboard().ok, true);
 assert.equal(timedEngine.getPhase(), 'FINAL_RESULTS', 'last award advances to the final table');
 const finalState = timedEngine.playerState(timedPlayer.player.id);
@@ -120,8 +154,8 @@ const revealEngine = new GameEngine([clips[0]], () => {}, true);
 const revealPlayers = ['One', 'Two', 'Three'].map((name, index) => revealEngine.joinPlayer(`final-reveal-session-token-${index}`, name));
 assert.ok(revealPlayers.every((player) => player.ok));
 assert.equal(revealEngine.startGame().ok, true);
-for (let step = 0; step < 6; step += 1) revealEngine.devAdvance();
-for (let step = 0; step < 3; step += 1) revealEngine.devAdvance();
+for (let step = 0; step < 7; step += 1) revealEngine.devAdvance();
+for (let step = 0; step < 4; step += 1) revealEngine.devAdvance();
 const revealPlayer = revealPlayers[0];
 if (!revealPlayer.ok) throw new Error('reveal player should join');
 const multiFinal = revealEngine.playerState(revealPlayer.player.id);
@@ -129,3 +163,44 @@ assert.equal(multiFinal.phase, 'FINAL_RESULTS');
 assert.equal(multiFinal.finalRevealCompleteAt! - multiFinal.finalRevealStartedAt!, 6000, 'three rows reveal over six seconds');
 revealEngine.returnToLobby();
 console.log('Award timing and final reveal tests passed.');
+
+// Exercise the server's real reveal hold and fade, including pausing midway.
+const fadeEngine = new GameEngine([clips[0]], () => {}, true);
+const fadePlayer = fadeEngine.joinPlayer('fade-controller-token-000000001', 'Fade');
+assert.ok(fadePlayer.ok);
+assert.equal(fadeEngine.startGame().ok, true);
+fadeEngine.devAdvance();
+fadeEngine.devAdvance();
+assert.equal(fadeEngine.castVote(fadePlayer.player.id, 'goal').ok, true);
+const revealStarted = Date.now();
+const expectedHold = Math.max(GAME_CONFIG.voteRevealDurationMs, 500 + 500) + GAME_CONFIG.voteRevealExtraHoldMs;
+await new Promise((resolve) => setTimeout(resolve, expectedHold - 200));
+assert.equal(fadeEngine.getPhase(), 'VOTE_REVEAL', 'the votes remain visible for the extra hold');
+await new Promise((resolve) => setTimeout(resolve, 300));
+assert.equal(fadeEngine.getPhase(), 'VIDEO_FADE_IN', 'the frozen video begins to fade in after the hold');
+const fadeState = fadeEngine.hostState('test');
+assert.ok(fadeState.videoFadeDeadlineAt && fadeState.videoFadeDeadlineAt - revealStarted >= expectedHold + GAME_CONFIG.videoFadeDurationMs + GAME_CONFIG.videoFadeHoldMs - 100);
+assert.equal(fadeEngine.togglePause().paused, true);
+const fadeRemaining = fadeEngine.hostState('test').videoFadeRemainingMs;
+await new Promise((resolve) => setTimeout(resolve, 150));
+assert.equal(fadeEngine.hostState('test').videoFadeRemainingMs, fadeRemaining, 'fade freezes while paused');
+assert.equal(fadeEngine.togglePause().paused, false);
+await new Promise((resolve) => setTimeout(resolve, Math.max(0, (fadeRemaining ?? 0) - GAME_CONFIG.videoFadeHoldMs + 100)));
+assert.equal(fadeEngine.getPhase(), 'VIDEO_FADE_IN', 'the frozen frame remains on screen after the fade finishes');
+assert.ok((fadeEngine.hostState('test').videoFadeDeadlineAt ?? 0) - Date.now() > 0, 'the post-fade hold has time remaining');
+await new Promise((resolve) => setTimeout(resolve, GAME_CONFIG.videoFadeHoldMs + 100));
+assert.equal(fadeEngine.getPhase(), 'VIDEO_RESUMING', 'playback resumes only after the full fade and hold');
+fadeEngine.returnToLobby();
+
+const brokenFadeEngine = new GameEngine([clips[0]], () => {}, true);
+const brokenFadePlayer = brokenFadeEngine.joinPlayer('broken-fade-token-00000000001', 'Broken');
+assert.ok(brokenFadePlayer.ok);
+assert.equal(brokenFadeEngine.startGame().ok, true);
+brokenFadeEngine.devAdvance();
+brokenFadeEngine.devAdvance();
+assert.equal(brokenFadeEngine.castVote(brokenFadePlayer.player.id, 'goal').ok, true);
+brokenFadeEngine.devAdvance();
+assert.equal(brokenFadeEngine.hostVideoError(clips[0].id).ok, true, 'a broken video can be skipped during the fade');
+assert.equal(brokenFadeEngine.playerState(brokenFadePlayer.player.id).player?.score, 0, 'a broken replay never scores');
+brokenFadeEngine.returnToLobby();
+console.log('Vote hold and replay fade timing tests passed.');

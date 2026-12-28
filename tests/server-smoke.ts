@@ -48,17 +48,35 @@ let hostState: HostGameState | null = null;
 let playerState: PlayerGameState | null = null;
 const hostReactions: string[] = [];
 const playerReactions: string[] = [];
+let hostOwnsAudio = false;
 const currentHostState = (): HostGameState | null => hostState;
 const currentPlayerState = (): PlayerGameState | null => playerState;
 host.on('game:state', (state: HostGameState) => { hostState = state; });
 player.on('game:state', (state: PlayerGameState) => { playerState = state; });
 host.on('game:reaction', (reaction: string) => { hostReactions.push(reaction); });
+host.on('host:audio-owner', (owner: boolean) => { hostOwnsAudio = owner; });
 player.on('game:reaction', (reaction: string) => { playerReactions.push(reaction); });
 
 assert.equal((await ack<{ ok: boolean }>(host, 'host:register', { token: hostToken.token })).ok, true, 'local host registration');
+await until(() => hostOwnsAudio, 'first host owns audio');
+const secondHost = await connect();
+let secondOwnsAudio = false;
+secondHost.on('host:audio-owner', (owner: boolean) => { secondOwnsAudio = owner; });
+assert.equal((await ack<{ ok: boolean }>(secondHost, 'host:register', { token: hostToken.token })).ok, true, 'second local host registration');
+await until(() => !hostOwnsAudio && secondOwnsAudio, 'only the latest host owns audio');
+secondHost.disconnect();
+await until(() => hostOwnsAudio, 'audio returns when the second host disconnects');
 const join = await ack<{ ok: boolean; error?: string }>(player, 'player:join', { token: 'a-persistent-test-token-000000000001', username: 'Smoke Tester' });
 assert.equal(join.ok, true, join.error);
 await until(() => hostState?.players.length === 1 && playerState?.player?.name === 'Smoke Tester', 'joined player state');
+let leftReason: string | null = null;
+player.on('player:left', (reason: string) => { leftReason = reason; });
+assert.equal((await ack<{ ok: boolean }>(player, 'player:leave')).ok, true, 'player can leave the lobby');
+await until(() => currentHostState()?.players.length === 0 && leftReason === 'left', 'player removed from lobby');
+assert.equal((await ack<{ ok: boolean }>(player, 'player:join', { token: 'a-persistent-test-token-000000000001', username: 'New Name' })).ok, true, 'player can rejoin with a new name');
+await until(() => currentHostState()?.players[0]?.name === 'New Name', 'new name in lobby');
+assert.equal((await ack<{ ok: boolean }>(player, 'player:join', { token: 'a-persistent-test-token-000000000001', username: 'New Name' })).ok, true, 'same socket can rejoin safely');
+assert.equal(currentHostState()?.players[0]?.connected, true, 'repeat join stays connected');
 assert.equal((await ack<{ ok: boolean; error?: string }>(player, 'player:vote', 'goal')).ok, false, 'cannot vote from lobby');
 assert.equal((await ack<{ ok: boolean }>(player, 'player:reaction', 'cheer')).ok, false, 'cannot react from lobby');
 assert.equal((await ack<{ ok: boolean }>(host, 'player:reaction', 'boo')).ok, false, 'only players may send reactions');
@@ -82,7 +100,10 @@ for (let round = 0; round < 5; round += 1) {
   assert.equal((await ack<{ ok: boolean }>(player, 'player:vote', 'goal')).ok, false, 'duplicate vote is rejected');
   await until(() => hostState?.phase === 'VOTE_REVEAL', `round ${round + 1} secret vote reveal`);
   assert.equal(currentHostState()?.result, null, 'outcome remains secret through vote reveal');
-  host.emit('host:dev-advance'); // VOTE_REVEAL → VIDEO_RESUMING
+  host.emit('host:dev-advance'); // VOTE_REVEAL → VIDEO_FADE_IN
+  await until(() => hostState?.phase === 'VIDEO_FADE_IN', `round ${round + 1} replay fade`);
+  assert.equal(currentHostState()?.result, null, 'outcome stays secret during the fade');
+  host.emit('host:dev-advance'); // VIDEO_FADE_IN → VIDEO_RESUMING
   await until(() => hostState?.phase === 'VIDEO_RESUMING', `round ${round + 1} replay resume`);
   if (round === 0) {
     assert.equal((await ack<{ ok: boolean }>(player, 'player:reaction', 'invalid')).ok, false, 'unknown reactions are rejected');
@@ -103,7 +124,9 @@ for (let round = 0; round < 5; round += 1) {
     host.emit('host:dev-advance');
     await until(() => hostState?.phase === 'COUNTDOWN', `round ${round + 1} advance`);
   } else {
-    await until(() => hostState?.phase === 'AWARD_RELEGATED', 'awards start before the final table');
+    await until(() => hostState?.phase === 'GAME_OVER', 'game over starts before the awards');
+    host.emit('host:dev-advance');
+    await until(() => currentHostState()?.phase === 'AWARD_RELEGATED', 'awards start before the final table');
     assert.equal((await ack<{ ok: boolean }>(player, 'player:reaction', 'boo')).ok, false, 'reactions close for awards');
   }
 }
@@ -149,6 +172,8 @@ if ((currentHostState()?.availableBonusClips ?? 0) > 0) {
   await until(() => currentHostState()?.phase === 'VOTING', 'bonus vote');
   assert.equal((await ack<{ ok: boolean }>(player, 'player:vote', 'goal')).ok, true);
   await until(() => currentHostState()?.phase === 'VOTE_REVEAL', 'bonus vote reveal');
+  host.emit('host:dev-advance');
+  await until(() => currentHostState()?.phase === 'VIDEO_FADE_IN', 'bonus replay fade');
   host.emit('host:dev-advance');
   await until(() => currentHostState()?.phase === 'VIDEO_RESUMING', 'bonus replay');
   host.emit('host:dev-advance');

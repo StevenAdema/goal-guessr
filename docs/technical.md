@@ -18,10 +18,13 @@ GOAL GUESSR is a local multiplayer web application. A Node.js process serves the
 | `src/ui.tsx`, `src/index.css` | Shared interface components, icons, avatars, and styling. |
 | `src/lib/audio.ts`, `src/lib/helpers.ts` | Host-side Web Audio effects, browser session tokens, and display timers. |
 | `data/videos/` | Locally supplied MP4 files; originals are not modified. |
+| `data/images/` | Coach portraits bundled into the award screens by the frontend build. |
 | `tests/` | Game-engine and Socket.IO smoke tests. |
 | `docs/playing.md` | Player and host instructions, including clip naming and troubleshooting. |
 
 The frontend uses React, TypeScript, Vite, Tailwind CSS, and Motion. Express and Socket.IO run on the Node server. Fonts are installed as local npm dependencies and bundled during the build.
+
+The award screens use `relegated_poch.png`, `hot_streak_pep.png`, and `clairvoyent_jose.png` from `data/images/`. Vite bundles these local images for offline use; rebuild the frontend after replacing them.
 
 ## Startup and network
 
@@ -32,6 +35,8 @@ The server scans `data/videos/` once at startup. Each valid filename supplies it
 The host selects the regular-round count and 0–5 available bonus clips. The defaults are all regular clips and no bonus clips. The selection algorithm keeps these quotas fixed, chooses the most even combined goal/miss split possible, then shuffles each group without replacement. When several selections achieve the same overall balance, it prefers a more even split within each group. The bonus group follows the regular group.
 
 Each clip is given a random opaque ID at startup. Express serves it at `/api/video/:id` and supports byte-range requests. Host state contains the clip URL, display name, and pause time, but not its filename or outcome before the result. Player state does not contain a video URL or other players' votes. The video endpoint itself is not an authenticated media service; the design assumes a trusted home network and opaque URLs should not be treated as access control.
+
+Clip audio plays directly through the host's HTML video element without Web Audio processing. The host volume control applies to each newly loaded video. If multiple host displays are open, only the most recently registered host outputs audio; another connected host resumes audio ownership if the active one disconnects. Synthesized interface sounds follow the same ownership and mute settings.
 
 Host registration requires a server-generated token from `/api/host-token` and a connection originating from a loopback or local IPv4 address on the server computer. Host socket events are checked against the registered role. This is intended for local party play, not deployment to an untrusted network.
 
@@ -45,15 +50,16 @@ Each round follows this sequence:
 2. `COUNTDOWN`: the host loads the clip and signals when it can play; the server starts the countdown.
 3. `VIDEO_PLAYING`: the host plays the first portion and pauses at the filename's timestamp. The browser uses `requestVideoFrameCallback` where available, with a frame-loop fallback, and reports the pause to the server.
 4. `VOTING`: the server sets the deadline. Each connected player can submit one final prediction. Voting closes when all currently connected players have voted or the timer expires.
-5. `VOTE_REVEAL`: the host sees the split, but not the correct outcome. After the reveal timer, the clip resumes.
-6. `VIDEO_RESUMING`: the host plays the remainder and reports its end.
-7. `ROUND_RESULT`: the engine scores once, awarding one point per correct regular prediction or two for a correct bonus prediction. Wrong and missed votes earn zero. Correct predictions are counted separately from points, so bonus scoring does not inflate accuracy.
-8. `LEADERBOARD`: after each non-final round, ranks and movement are displayed until the table timer expires or the host skips it. The progress bar uses the same deadline. Scores tie using shared competition ranks.
+5. `VOTE_REVEAL`: the host sees the split, but not the correct outcome. The server holds the completed reveal for an additional second.
+6. `VIDEO_FADE_IN`: the vote graphic fades away over 1.5 seconds, exposing the still-paused clip, which stays fully visible for another 0.5 seconds. This timer can be paused and resumes with the remaining duration.
+7. `VIDEO_RESUMING`: only after the fade and hold finish, the host plays the remainder and reports its end.
+8. `ROUND_RESULT`: the engine scores once, awarding one point per correct regular prediction or two for a correct bonus prediction. Wrong and missed votes earn zero. Correct predictions are counted separately from points, so bonus scoring does not inflate accuracy.
+9. `LEADERBOARD`: after each non-final round, ranks and movement are displayed until the table timer expires or the host skips it. Movement notes compare every player's previous and current shared rank, including newly formed ties. The progress bar uses the same deadline. Scores tie using shared competition ranks.
 
 If bonus clips are selected, `BONUS_INTRO` appears once before the first bonus round. It lasts for the selected voting duration, can be paused, and displays a draining progress bar. After the final round the game proceeds directly to the awards:
 
-9. `AWARD_RELEGATED`, `AWARD_HOT_STREAK`, and `AWARD_CLAIRVOYENT`: the server advances through the three award pages using twice the selected table duration for each. The host can pause or skip them.
-10. `FINAL_RESULTS`: the table is revealed from bottom to top using a server-provided start time, with one row every two seconds. Once the top row is revealed, the server notifies clients and the champion presentation and controls appear. Play Again preserves players and round settings, resets scores, and reshuffles clips; Return to Lobby resets the match.
+10. `GAME_OVER` displays for the selected table duration. `AWARD_RELEGATED`, `AWARD_HOT_STREAK`, and `AWARD_CLAIRVOYENT` then each display for 1.5 times the selected voting duration. The host can pause or skip the awards.
+11. `FINAL_RESULTS`: the table is revealed from bottom to top using a server-provided start time, with one row every two seconds. The first two rows are Promoted and the bottom two Relegated, using alphabetical order for tied scores; promotion takes priority if the zones overlap. All players tied for first remain champions. Once the top row is revealed, the server notifies clients and the champion presentation and controls appear. Play Again preserves players and round settings, resets scores, and reshuffles clips; Return to Lobby resets the match.
 
 Accuracy is `correct / (correct + incorrect + missed)`, rounded for display. A correct bonus prediction increments `correct` once while adding two points. The maximum possible score includes the extra point for each bonus round and is reduced when a clip is skipped; skipped clips do not add a scored round or award history.
 

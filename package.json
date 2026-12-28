@@ -9,7 +9,7 @@
     "build": "vite build",
     "start": "npm run build && tsx server/index.ts",
     "typecheck": "tsc --noEmit",
-    "test:game": "tsx tests/game-engine.ts && tsx tests/awards.ts && tsx tests/bonus-rounds.ts",
+    "test:game": "tsx tests/game-engine.ts && tsx tests/awards.ts && tsx tests/bonus-rounds.ts && tsx tests/table-movements.ts",
     "test:server": "tsx tests/server-smoke.ts"
   },
   "dependencies": {

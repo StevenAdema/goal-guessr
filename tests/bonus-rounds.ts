@@ -59,7 +59,7 @@ for (let i = 0; i < 9; i += 1) {
   assert.equal(engine.hostState('test').currentClip?.isBonus, false);
   engine.devAdvance(); engine.devAdvance();
   assert.equal(engine.castVote(joined.player.id, 'no_goal').ok, true);
-  engine.devAdvance(); engine.devAdvance();
+  engine.devAdvance(); engine.devAdvance(); engine.devAdvance();
   assert.equal(engine.playerState(joined.player.id).personalResult?.points, 0);
   engine.devAdvance();
   assert.equal(engine.getPhase(), 'LEADERBOARD');
@@ -84,7 +84,7 @@ assert.equal(engine.hostState('test').currentClip?.isBonus, true);
 assert.equal(engine.playerState(joined.player.id).isBonusRound, true);
 engine.devAdvance(); engine.devAdvance();
 assert.equal(engine.castVote(joined.player.id, 'goal').ok, true);
-engine.devAdvance(); engine.devAdvance();
+engine.devAdvance(); engine.devAdvance(); engine.devAdvance();
 const result = engine.playerState(joined.player.id);
 assert.equal(result.personalResult?.points, 2, 'one correct bonus prediction earns two points');
 assert.equal(result.player?.score, 2);
@@ -94,7 +94,8 @@ assert.equal(result.player!.correct / (result.player!.correct + result.player!.i
 assert.equal(engine.hostVideoEnded('bonus').ok, false, 'a completed bonus round cannot score twice');
 assert.equal(engine.playerState(joined.player.id).player?.score, 2);
 engine.devAdvance();
-assert.equal(engine.getPhase(), 'AWARD_RELEGATED');
+assert.equal(engine.getPhase(), 'GAME_OVER');
+engine.devAdvance();
 engine.devAdvance(); engine.devAdvance(); engine.devAdvance();
 await new Promise((resolve) => setTimeout(resolve, GAME_CONFIG.finalRevealLeadMs + 150));
 assert.equal(engine.playAgain().ok, true);
@@ -105,7 +106,7 @@ assert.equal(engine.getPhase(), 'BONUS_INTRO', 'skipping the last normal clip st
 engine.devAdvance();
 assert.equal(engine.hostState('test').maxPossiblePoints, 2, 'skipped clips reduce the maximum available points');
 assert.equal(engine.skipCurrentClip().ok, true);
-assert.equal(engine.getPhase(), 'AWARD_RELEGATED');
+assert.equal(engine.getPhase(), 'GAME_OVER');
 engine.returnToLobby();
 
 const bonusOnly = new GameEngine([specialClip], () => {}, true);

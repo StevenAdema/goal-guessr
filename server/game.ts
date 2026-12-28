@@ -5,7 +5,7 @@ import type { ClipView, HostGameState, JoinResponse, PlayerGameState, PublicPlay
 import { calculateAwards, type RoundHistory } from './awards.js';
 import { selectBalancedClips } from './clip-selection.js';
 
-type TimerAction = 'countdown-end' | 'voting-end' | 'vote-reveal-end' | 'result-end' | 'leaderboard-end' | 'bonus-intro-end' | 'award-end' | 'final-reveal-complete';
+type TimerAction = 'countdown-end' | 'voting-end' | 'vote-reveal-end' | 'video-fade-end' | 'result-end' | 'leaderboard-end' | 'bonus-intro-end' | 'game-over-end' | 'award-end' | 'final-reveal-complete';
 const awardPhases: GamePhase[] = ['AWARD_RELEGATED', 'AWARD_HOT_STREAK', 'AWARD_CLAIRVOYENT'];
 
 type PlayerRecord = {
@@ -23,7 +23,7 @@ type PlayerRecord = {
   previousRank: number;
   vote: Choice | null;
   simulated: boolean;
-  lastRoundResult: { correct: boolean; points: number; outcome: Choice } | null;
+  lastRoundResult: { correct: boolean; voted: boolean; points: number; outcome: Choice } | null;
 };
 
 type ScheduledTimer = {
@@ -130,7 +130,7 @@ export class GameEngine {
       sessionToken,
       normalizedName: validName.normalized,
       name: validName.name,
-      avatar: AVATARS[this.players.size % AVATARS.length],
+      avatar: { ...AVATARS[this.players.size % AVATARS.length], pattern: 'solid' },
       connected: true,
       score: 0,
       correct: 0,
@@ -182,7 +182,7 @@ export class GameEngine {
     if (this.phase !== 'LOBBY') return { ok: false, error: 'Round settings are locked once play begins.' };
     if (value === 'all') {
       this.selectedRoundCount = 'all';
-    } else if (typeof value === 'number' && GAME_CONFIG.roundOptions.includes(value as 5 | 10 | 15 | 20) && value <= this.regularClipCount()) {
+    } else if (typeof value === 'number' && GAME_CONFIG.roundOptions.includes(value as (typeof GAME_CONFIG.roundOptions)[number]) && value <= this.regularClipCount()) {
       this.selectedRoundCount = value;
     } else {
       return { ok: false, error: 'That round count is unavailable.' };
@@ -243,13 +243,17 @@ export class GameEngine {
   }
 
   hostVideoError(clipId: unknown): { ok: boolean } {
-    if (!this.currentClip || clipId !== this.currentClip.id || !['COUNTDOWN', 'VIDEO_PLAYING', 'VIDEO_RESUMING'].includes(this.phase)) return { ok: false };
+    if (!this.currentClip || clipId !== this.currentClip.id || !['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VOTE_REVEAL', 'VIDEO_FADE_IN', 'VIDEO_RESUMING'].includes(this.phase)) return { ok: false };
     this.skipCurrentClip('A clip could not be played and was skipped.');
     return { ok: true };
   }
 
   castVote(playerId: string, value: unknown): { ok: boolean; error?: string } {
     if (this.paused || this.phase !== 'VOTING') return { ok: false, error: 'Voting is not open.' };
+    if (this.deadlineAt !== null && Date.now() >= this.deadlineAt) {
+      this.finishVoting();
+      return { ok: false, error: 'Voting has closed.' };
+    }
     const player = this.players.get(playerId);
     if (!player || !player.connected) return { ok: false, error: 'Your controller is disconnected.' };
     if (value !== 'goal' && value !== 'no_goal') return { ok: false, error: 'Invalid prediction.' };
@@ -289,7 +293,7 @@ export class GameEngine {
   }
 
   skipCurrentClip(message = 'Host skipped this clip.'): { ok: boolean; error?: string } {
-    if (!['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VOTE_REVEAL', 'VIDEO_RESUMING'].includes(this.phase) || !this.currentClip) return { ok: false, error: 'There is no active clip to skip.' };
+    if (!['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VOTE_REVEAL', 'VIDEO_FADE_IN', 'VIDEO_RESUMING'].includes(this.phase) || !this.currentClip) return { ok: false, error: 'There is no active clip to skip.' };
     this.clearScheduled();
     this.clearBotTimers();
     this.paused = false;
@@ -365,7 +369,7 @@ export class GameEngine {
       sessionToken: `sim-${randomUUID()}`,
       normalizedName: name.toLowerCase(),
       name,
-      avatar: AVATARS[this.players.size % AVATARS.length],
+      avatar: { ...AVATARS[this.players.size % AVATARS.length], pattern: 'solid' },
       connected: true,
       score: 0,
       correct: 0,
@@ -406,6 +410,9 @@ export class GameEngine {
         this.finishVoting();
         break;
       case 'VOTE_REVEAL':
+        this.beginVideoFade();
+        break;
+      case 'VIDEO_FADE_IN':
         this.phase = 'VIDEO_RESUMING';
         this.onChange();
         break;
@@ -417,6 +424,9 @@ export class GameEngine {
         break;
       case 'LEADERBOARD':
         this.advanceAfterLeaderboard();
+        break;
+      case 'GAME_OVER':
+        this.showFirstAward();
         break;
       case 'AWARD_RELEGATED':
       case 'AWARD_HOT_STREAK':
@@ -431,7 +441,7 @@ export class GameEngine {
 
   hostState(joinUrl: string): HostGameState {
     const resultVisible = this.phase === 'ROUND_RESULT' || this.phase === 'LEADERBOARD' || this.phase === 'FINAL_RESULTS';
-    const revealVisible = this.phase === 'VOTE_REVEAL';
+    const revealVisible = this.phase === 'VOTE_REVEAL' || this.phase === 'VIDEO_FADE_IN';
     const awardIndex = awardPhases.indexOf(this.phase);
     return {
       phase: this.phase,
@@ -448,6 +458,8 @@ export class GameEngine {
       bonusIntroDeadlineAt: this.phase === 'BONUS_INTRO' && !this.paused ? this.scheduled?.at ?? null : null,
       bonusIntroRemainingMs: this.phase === 'BONUS_INTRO' && this.paused ? this.pausedAction?.remaining ?? null : null,
       voteDurationMs: this.voteDurationMs,
+      videoFadeDeadlineAt: this.phase === 'VIDEO_FADE_IN' && !this.paused ? this.scheduled?.at ?? null : null,
+      videoFadeRemainingMs: this.phase === 'VIDEO_FADE_IN' && this.paused ? this.pausedAction?.remaining ?? null : null,
       leaderboardDurationMs: this.leaderboardDurationMs,
       leaderboardDeadlineAt: this.phase === 'LEADERBOARD' && !this.paused ? this.scheduled?.at ?? null : null,
       leaderboardRemainingMs: this.phase === 'LEADERBOARD' && this.paused ? this.pausedAction?.remaining ?? null : null,
@@ -455,6 +467,8 @@ export class GameEngine {
       award: awardIndex >= 0 ? calculateAwards(this.rankedPlayers().map((player) => this.publicPlayer(player)), this.history)[awardIndex] : null,
       awardDeadlineAt: awardIndex >= 0 && !this.paused ? this.scheduled?.at ?? null : null,
       awardRemainingMs: awardIndex >= 0 && this.paused ? this.pausedAction?.remaining ?? null : null,
+      gameOverDeadlineAt: this.phase === 'GAME_OVER' && !this.paused ? this.scheduled?.at ?? null : null,
+      gameOverRemainingMs: this.phase === 'GAME_OVER' && this.paused ? this.pausedAction?.remaining ?? null : null,
       finalRevealStartedAt: this.finalRevealStartedAt,
       finalRevealComplete: this.finalRevealComplete,
       currentClip: this.clipView(this.currentClip),
@@ -551,7 +565,13 @@ export class GameEngine {
     this.clearBotTimers();
     this.deadlineAt = null;
     this.phase = 'VOTE_REVEAL';
-    this.schedule('vote-reveal-end', GAME_CONFIG.voteRevealDurationMs);
+    this.schedule('vote-reveal-end', Math.max(GAME_CONFIG.voteRevealDurationMs, this.players.size * 500 + 500) + GAME_CONFIG.voteRevealExtraHoldMs);
+    this.onChange();
+  }
+
+  private beginVideoFade(): void {
+    this.phase = 'VIDEO_FADE_IN';
+    this.schedule('video-fade-end', GAME_CONFIG.videoFadeDurationMs + GAME_CONFIG.videoFadeHoldMs);
     this.onChange();
   }
 
@@ -569,13 +589,13 @@ export class GameEngine {
         const points = this.currentClip.isBonus ? GAME_CONFIG.bonusPointMultiplier : 1;
         player.score += points;
         player.correct += 1;
-        player.lastRoundResult = { correct: true, points, outcome: this.currentClip.outcome };
+        player.lastRoundResult = { correct: true, voted: true, points, outcome: this.currentClip.outcome };
       } else if (player.vote) {
         player.incorrect += 1;
-        player.lastRoundResult = { correct: false, points: 0, outcome: this.currentClip.outcome };
+        player.lastRoundResult = { correct: false, voted: true, points: 0, outcome: this.currentClip.outcome };
       } else {
         player.missed += 1;
-        player.lastRoundResult = { correct: false, points: 0, outcome: this.currentClip.outcome };
+        player.lastRoundResult = { correct: false, voted: false, points: 0, outcome: this.currentClip.outcome };
       }
     }
     this.recalculateRanks();
@@ -618,10 +638,16 @@ export class GameEngine {
   }
 
   private beginAwards(): void {
+    this.phase = 'GAME_OVER';
+    this.schedule('game-over-end', this.leaderboardDurationMs);
+    this.onChange();
+  }
+
+  private showFirstAward(): void {
     this.phase = 'AWARD_RELEGATED';
     this.finalRevealStartedAt = null;
     this.finalRevealComplete = false;
-    this.schedule('award-end', this.leaderboardDurationMs * GAME_CONFIG.awardDurationMultiplier);
+    this.schedule('award-end', this.voteDurationMs * GAME_CONFIG.awardDurationMultiplier);
     this.onChange();
   }
 
@@ -630,7 +656,7 @@ export class GameEngine {
     if (index < 0) return;
     if (index < awardPhases.length - 1) {
       this.phase = awardPhases[index + 1];
-      this.schedule('award-end', this.leaderboardDurationMs * GAME_CONFIG.awardDurationMultiplier);
+      this.schedule('award-end', this.voteDurationMs * GAME_CONFIG.awardDurationMultiplier);
     } else {
       this.phase = 'FINAL_RESULTS';
       this.finalRevealStartedAt = Date.now();
@@ -669,7 +695,10 @@ export class GameEngine {
         this.finishVoting();
         return;
       case 'vote-reveal-end':
-        if (this.phase !== 'VOTE_REVEAL') return;
+        if (this.phase === 'VOTE_REVEAL') this.beginVideoFade();
+        return;
+      case 'video-fade-end':
+        if (this.phase !== 'VIDEO_FADE_IN') return;
         this.phase = 'VIDEO_RESUMING';
         this.onChange();
         return;
@@ -685,6 +714,9 @@ export class GameEngine {
         return;
       case 'award-end':
         if (awardPhases.includes(this.phase)) this.advanceAward();
+        return;
+      case 'game-over-end':
+        if (this.phase === 'GAME_OVER') this.showFirstAward();
         return;
       case 'final-reveal-complete':
         if (this.phase === 'FINAL_RESULTS') {

@@ -47,6 +47,8 @@ export type HostGameState = {
   bonusIntroDeadlineAt: number | null;
   bonusIntroRemainingMs: number | null;
   voteDurationMs: number;
+  videoFadeDeadlineAt: number | null;
+  videoFadeRemainingMs: number | null;
   leaderboardDurationMs: number;
   leaderboardDeadlineAt: number | null;
   leaderboardRemainingMs: number | null;
@@ -54,6 +56,8 @@ export type HostGameState = {
   award: AwardView | null;
   awardDeadlineAt: number | null;
   awardRemainingMs: number | null;
+  gameOverDeadlineAt: number | null;
+  gameOverRemainingMs: number | null;
   finalRevealStartedAt: number | null;
   finalRevealComplete: boolean;
   currentClip: ClipView | null;
@@ -87,7 +91,7 @@ export type PlayerGameState = {
   finalRevealCompleteAt: number | null;
   finalRevealComplete: boolean;
   voteLocked: Choice | null;
-  personalResult: { correct: boolean; points: number; outcome: Choice } | null;
+  personalResult: { correct: boolean; voted: boolean; points: number; outcome: Choice } | null;
   playerCount: number;
   message: string | null;
 };

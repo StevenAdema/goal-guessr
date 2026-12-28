@@ -1,11 +1,13 @@
 import { QRCodeSVG } from 'qrcode.react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { GAME_CONFIG, type GamePhase, type Reaction } from '../shared/config.js';
 import type { HostGameState, PublicPlayer, VoteRevealPlayer } from '../shared/types.js';
 import { useHostAudio } from './lib/audio';
 import { secondsLeft, useNow } from './lib/helpers';
+import { finalTableDesignation } from './lib/standings';
+import { describeTableMovements, movementPage, MOVEMENTS_PER_PAGE } from './lib/table-movements';
 import { FootballGraphic, Icon, Logo, PhaseWipe, PlayerChip, SectionLabel, ShirtAvatar } from './ui';
 
 type FrameVideo = HTMLVideoElement & {
@@ -30,7 +32,7 @@ function HostVideo({ state, socket, muted, volume }: { state: HostGameState; soc
   const [playBlocked, setPlayBlocked] = useState(false);
   stateRef.current = state;
   const clip = state.currentClip;
-  const visible = ['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VIDEO_RESUMING'].includes(state.phase);
+  const visible = ['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VOTE_REVEAL', 'VIDEO_FADE_IN', 'VIDEO_RESUMING'].includes(state.phase);
 
   const stopPauseMonitor = useCallback(() => {
     pauseCancelRef.current?.();
@@ -84,10 +86,10 @@ function HostVideo({ state, socket, muted, volume }: { state: HostGameState; soc
     if (media.readyState < HTMLMediaElement.HAVE_METADATA) return;
     const action = `${activeClip.id}:${current.phase}`;
     if (lastActionRef.current !== action) {
-      lastActionRef.current = action;
-      pauseSentRef.current = false;
       try {
         media.currentTime = current.phase === 'VIDEO_PLAYING' ? 0 : activeClip.pauseAt;
+        lastActionRef.current = action;
+        pauseSentRef.current = false;
       } catch {
         // A subsequent canplay event will retry after metadata becomes available.
         return;
@@ -98,6 +100,22 @@ function HostVideo({ state, socket, muted, volume }: { state: HostGameState; soc
       if (stateRef.current.phase === 'VIDEO_PLAYING') beginPauseMonitor();
     }).catch(() => setPlayBlocked(true));
   }, [beginPauseMonitor]);
+
+  const syncVideoState = useCallback(() => {
+    const media = videoRef.current;
+    const current = stateRef.current;
+    const activeClip = current.currentClip;
+    if (!media || !activeClip) return;
+    if (['VOTING', 'VOTE_REVEAL', 'VIDEO_FADE_IN'].includes(current.phase) && media.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      media.pause();
+      if (Math.abs(media.currentTime - activeClip.pauseAt) > .15) {
+        try { media.currentTime = activeClip.pauseAt; } catch { /* Retry when the media is ready. */ }
+      }
+    }
+    if (!current.paused && current.phase === 'COUNTDOWN' && !current.countdownEndsAt && media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+      socket?.emit('host:video-ready', activeClip.id);
+    }
+  }, [socket]);
 
   useEffect(() => {
     const media = videoRef.current;
@@ -111,30 +129,31 @@ function HostVideo({ state, socket, muted, volume }: { state: HostGameState; soc
   }, [clip?.id, stopPauseMonitor]);
 
   useEffect(() => {
-    if (!clip) return;
+    if (!clip || state.paused) return;
     const timeout = window.setTimeout(() => {
       const current = stateRef.current;
-      if (current.phase === 'COUNTDOWN' && !current.countdownEndsAt && current.currentClip?.id === clip.id) {
+      if (!current.paused && current.phase === 'COUNTDOWN' && !current.countdownEndsAt && current.currentClip?.id === clip.id) {
         socket?.emit('host:video-error', clip.id);
       }
     }, GAME_CONFIG.videoLoadTimeoutMs);
     return () => window.clearTimeout(timeout);
-  }, [clip?.id, socket]);
+  }, [clip?.id, socket, state.paused]);
 
   useEffect(() => {
     const media = videoRef.current;
     if (!media) return;
+    syncVideoState();
     if (state.paused) {
       stopPauseMonitor();
       media.pause();
     } else {
       attemptPlayback();
     }
-  }, [attemptPlayback, state.paused, state.phase, state.currentClip?.id, stopPauseMonitor]);
+  }, [attemptPlayback, state.paused, state.phase, state.currentClip?.id, stopPauseMonitor, syncVideoState]);
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.volume = volume;
-  }, [volume]);
+  }, [volume, clip?.id]);
 
   useEffect(() => () => stopPauseMonitor(), [stopPauseMonitor]);
 
@@ -159,14 +178,14 @@ function HostVideo({ state, socket, muted, volume }: { state: HostGameState; soc
         playsInline
         muted={muted}
         onCanPlay={() => {
-          const current = stateRef.current;
-          if (current.phase === 'COUNTDOWN' && !current.countdownEndsAt) socket?.emit('host:video-ready', clip.id);
+          syncVideoState();
           attemptPlayback();
         }}
         onLoadedMetadata={() => {
           const current = stateRef.current;
           const media = videoRef.current;
           if (media && media.duration && current.currentClip && media.duration <= current.currentClip.pauseAt) socket?.emit('host:video-error', clip.id);
+          syncVideoState();
           attemptPlayback();
         }}
         onTimeUpdate={() => {
@@ -196,29 +215,40 @@ function LobbyScreen({ state, onRoundCount, onBonusCount, onTiming, onStart, onR
   audioUnlock: () => void;
 }) {
   const canStart = (state.availableClips > 0 || state.selectedBonusCount > 0) && state.players.some((player) => player.connected);
+  const lineup = useRef<(string | null)[]>(Array(15).fill(null));
+  const ids = new Set(state.players.map((player) => player.id));
+  lineup.current = lineup.current.map((id) => id && ids.has(id) ? id : null);
+  for (const player of state.players) {
+    if (lineup.current.includes(player.id)) continue;
+    const available = lineup.current.map((id, index) => id === null && index < 11 ? index : -1).filter((index) => index >= 0);
+    const index = available.length ? available[Math.floor(Math.random() * available.length)] : lineup.current.findIndex((id) => id === null);
+    if (index >= 0) lineup.current[index] = player.id;
+  }
+  const positions = [[20,10],[50,10],[80,10],[20,32],[50,32],[80,32],[12,57],[37,57],[63,57],[88,57],[50,81]];
+  const playerAt = (index: number) => state.players.find((player) => player.id === lineup.current[index]);
+  const lineupSpot = (index: number) => {
+    const player = playerAt(index);
+    return <motion.div className={`formation-spot ${player ? 'occupied' : ''}`} key={player?.id ?? `empty-${index}`} initial={{ opacity: 0, scale: .8 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: .25 }}>
+      {player ? <><ShirtAvatar avatar={player.avatar} name={player.name} size="lg" /><span title={player.name}>{player.name}</span><button className="remove-player" title={`Remove ${player.name}`} aria-label={`Remove ${player.name}`} onClick={() => onRemove(player.id)}><Icon name="close" size={14} /></button></> : <span className="formation-empty" aria-label="Empty position" />}
+    </motion.div>;
+  };
   return <div className="lobby-screen">
     <div className="stadium-lights" aria-hidden="true" />
     <div className="lobby-topbar"><span className="lobby-topbar-title"><i /> MATCH LOBBY</span><span>LOCAL PLAY <b> / </b> 1–15 PLAYERS</span></div>
     <section className="lobby-brand">
       <FootballGraphic className="lobby-football" />
-      <div className="lobby-brand-copy"><p className="lobby-kicker">OCRSL PRESENTS...</p><Logo /><div className="clip-counter"><Icon name="tv" size={19} /> <b>{state.availableClips}</b> REGULAR <span>/</span> <b>{state.availableBonusClips}</b> BONUS CLIPS</div></div>
+      <div className="lobby-brand-copy"><Logo /><p className="lobby-subtitle">A video trivia game for OCRSL friends</p></div>
     </section>
     <section className="join-panel angular-panel">
-      <SectionLabel>JOIN THE MATCH</SectionLabel>
-      <div className="join-panel-heading"><span>01</span><b>GET<br />CONNECTED</b></div>
+      <div className="lobby-panel-heading join-panel-title"><span><Icon name="wifi" /> JOIN THE MATCH</span></div>
       <div className="qr-frame"><QRCodeSVG value={state.joinUrl} size={176} bgColor="#f2f5fa" fgColor="#07152f" level="M" includeMargin /></div>
       <div className="join-url">{state.joinUrl.replace(/^https?:\/\//, '')}</div>
-      <p>SCAN WITH YOUR PHONE<br />AND PICK A NAME</p>
+      <p>SCAN TO JOIN</p>
     </section>
     <section className="squad-panel angular-panel">
-      <div className="squad-heading"><span><Icon name="users" /> THE SQUAD</span><b>{String(state.players.length).padStart(2, '0')}<small> / {GAME_CONFIG.maxPlayers}</small></b></div>
-      <div className="lobby-players">
-        <AnimatePresence initial={false}>{state.players.map((player) => <motion.div className="lobby-player" key={player.id} initial={{ opacity: 0, scale: 0.72, y: 20 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.7 }} layout>
-          <ShirtAvatar avatar={player.avatar} name={player.name} size="lg" /><span>{player.name}</span>{player.simulated && <i>BOT</i>}
-          <button className="remove-player" title={`Remove ${player.name}`} aria-label={`Remove ${player.name}`} onClick={() => onRemove(player.id)}><Icon name="close" size={15} /></button>
-        </motion.div>)}</AnimatePresence>
-        {!state.players.length && <div className="empty-squad"><div className="empty-pitch" aria-hidden="true"><i /><i /><i /><i /><i /></div><span>WAITING FOR PLAYERS</span><small>SCAN THE CODE TO JOIN THE SQUAD</small></div>}
-      </div>
+      <div className="lobby-panel-heading"><span><Icon name="users" /> STARTING LINEUP</span><b>{String(state.players.length).padStart(2, '0')}<small> / {GAME_CONFIG.maxPlayers}</small></b></div>
+      <div className="formation-pitch">{positions.map(([x,y], index) => <div className="formation-position" key={index} style={{ left: `${x}%`, top: `${y}%` }}>{lineupSpot(index)}</div>)}</div>
+      <div className="formation-bench"><span>BENCH</span>{[11,12,13,14].map(lineupSpot)}</div>
     </section>
     <section className="start-panel">
       <SectionLabel>MATCH SETUP</SectionLabel>
@@ -251,14 +281,28 @@ function VoteHud({ state }: { state: HostGameState }) {
   </div>;
 }
 
-function RevealColumn({ label, players, side }: { label: string; players: VoteRevealPlayer[]; side: 'goal' | 'miss' }) {
-  return <div className={`reveal-column reveal-${side}`}><div className="reveal-title"><Icon name={side === 'goal' ? 'goal' : 'miss'} size={40} /><span>{label}</span><b>{players.length}</b></div><div className="reveal-player-list">{players.length ? players.map((player, index) => <motion.div key={player.id} initial={{ opacity: 0, x: side === 'goal' ? -30 : 30 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: index * 0.09 }}><PlayerChip player={player} /></motion.div>) : <div className="none-picked">NO TAKERS</div>}</div></div>;
+function RevealColumn({ label, players, side, offset }: { label: string; players: VoteRevealPlayer[]; side: 'goal' | 'miss'; offset: number }) {
+  return <div className={`reveal-column reveal-${side}`}><div className="reveal-title"><Icon name={side === 'goal' ? 'goal' : 'miss'} size={40} /><span>{label}</span><b>{players.length}</b></div><div className="reveal-player-list">{players.length ? players.map((player, index) => <motion.div className="reveal-entry" key={player.id} initial={{ opacity: 0, y: -35, scale: .95 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: .4, delay: (offset + index) * .5, ease: 'easeOut' }}><PlayerChip player={player} /></motion.div>) : <div className="none-picked">NO TAKERS</div>}</div></div>;
 }
 
 function VoteReveal({ state }: { state: HostGameState }) {
   const reveal = state.reveal;
   if (!reveal) return null;
-  return <div className="reveal-screen"><div className="reveal-header"><span>THE ROOM HAS DECIDED</span><b>NO SPOILERS. YET.</b></div><div className="reveal-split"><RevealColumn side="goal" label="GOAL" players={reveal.goal} /><RevealColumn side="miss" label="NO GOAL" players={reveal.noGoal} /></div>{reveal.noVote.length > 0 && <div className="no-vote-row"><span>NO PREDICTION</span>{reveal.noVote.map((player) => <PlayerChip key={player.id} player={player} compact />)}</div>}</div>;
+  return <div className="reveal-screen"><div className="reveal-header"><span>THE VOTES ARE IN</span></div><div className="reveal-split"><RevealColumn side="goal" label="GOAL" players={reveal.goal} offset={0} /><RevealColumn side="miss" label="NO GOAL" players={reveal.noGoal} offset={reveal.goal.length} /></div>{reveal.noVote.length > 0 && <div className="no-vote-row"><span>NO PREDICTION</span>{reveal.noVote.map((player, index) => <motion.div className="reveal-entry" key={player.id} initial={{ opacity: 0, y: -25 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .4, delay: (reveal.goal.length + reveal.noGoal.length + index) * .5, ease: 'easeOut' }}><PlayerChip player={player} compact /></motion.div>)}</div>}</div>;
+}
+
+function VoteRevealTransition({ state }: { state: HostGameState }) {
+  const now = useNow(50);
+  const remaining = state.paused ? state.videoFadeRemainingMs : state.videoFadeDeadlineAt ? state.videoFadeDeadlineAt - now : 0;
+  const opacity = state.phase === 'VIDEO_FADE_IN' ? Math.max(0, Math.min(1, ((remaining ?? 0) - GAME_CONFIG.videoFadeHoldMs) / GAME_CONFIG.videoFadeDurationMs)) : 1;
+  return <div className="vote-reveal-transition" style={{ opacity }}><VoteReveal state={state} /></div>;
+}
+
+function GameOver({ state }: { state: HostGameState }) {
+  const now = useNow(50);
+  const remaining = state.paused ? state.gameOverRemainingMs : state.gameOverDeadlineAt ? state.gameOverDeadlineAt - now : 0;
+  const progress = Math.max(0, Math.min(100, ((remaining ?? 0) / state.leaderboardDurationMs) * 100));
+  return <div className="game-over-screen"><h1>GAME OVER</h1><p>CALCULATING AWARDS AND WINNER</p><div className="game-over-progress" role="progressbar" aria-label="Time until awards" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}><i style={{ width: `${progress}%` }} /></div></div>;
 }
 
 function RoundResult({ state }: { state: HostGameState }) {
@@ -269,20 +313,41 @@ function RoundResult({ state }: { state: HostGameState }) {
 
 function Leaderboard({ state, final = false, revealedCount = 0 }: { state: HostGameState; final?: boolean; revealedCount?: number }) {
   const now = useNow(50);
+  const [updatedRound, setUpdatedRound] = useState<number | null>(null);
+  const showCurrent = final || updatedRound === state.roundIndex;
+  useEffect(() => {
+    if (final || showCurrent || state.paused) return;
+    const timeout = window.setTimeout(() => setUpdatedRound(state.roundIndex), 900);
+    return () => window.clearTimeout(timeout);
+  }, [final, showCurrent, state.paused, state.roundIndex]);
   const remaining = state.paused ? state.leaderboardRemainingMs : state.leaderboardDeadlineAt ? state.leaderboardDeadlineAt - now : 0;
   const progress = Math.max(0, Math.min(100, ((remaining ?? 0) / state.leaderboardDurationMs) * 100));
   const finalRound = state.roundIndex + 1 >= state.totalRounds;
-  const players = state.players;
-  const topCount = players.length < 6 ? 1 : Math.min(3, players.length);
+  const players = showCurrent ? state.players : [...state.players].sort((a, b) => a.previousRank - b.previousRank || a.name.localeCompare(b.name));
+  const winners = new Set(state.result?.winners.map((player) => player.id) ?? []);
+  const topCount = final ? Math.min(2, players.length) : players.length < 6 ? 1 : Math.min(3, players.length);
   const bottomCount = players.length < 7 ? 1 : 3;
-  return <div className={`leaderboard-screen ${final ? 'leaderboard-final' : ''}`}><div className="league-header"><div><span>{final ? 'FULL TIME' : `ROUND ${state.roundIndex + 1} COMPLETE`}</span><h2>{final ? 'FINAL LEAGUE TABLE' : 'THE TABLE'}</h2></div>{!final && <div className="next-round">{finalRound ? <>UP NEXT<br /><b>AWARDS</b></> : <>NEXT ROUND<br /><b>{state.roundIndex + 2} / {state.totalRounds}</b></>}</div>}{final && state.finalRevealComplete && <div className="final-even-splits">{state.highlights.find((highlight) => highlight.startsWith('EVEN SPLITS:'))}</div>}</div><div className="league-table"><div className="league-row league-columns"><span>POS</span><span>MOVE</span><span>PLAYER</span><span>CORRECT</span><span>MISSED</span><span>PTS</span></div>{players.map((player, index) => {
+  const heading = final ? 'FULL TIME' : showCurrent ? `ROUND ${state.roundIndex + 1} COMPLETE` : state.roundIndex ? `AFTER ROUND ${state.roundIndex}` : 'KICKOFF STANDINGS';
+  const movements = final ? [] : describeTableMovements(state.players);
+  const movementPages = Math.max(1, Math.ceil(movements.length / MOVEMENTS_PER_PAGE));
+  const movementElapsed = state.leaderboardDurationMs - (remaining ?? state.leaderboardDurationMs) - 900;
+  const activePage = showCurrent ? movementPage(movementElapsed, state.leaderboardDurationMs - 900, movements.length) : 0;
+  const visibleMovements = movements.slice(activePage * MOVEMENTS_PER_PAGE, (activePage + 1) * MOVEMENTS_PER_PAGE);
+  return <div className={`leaderboard-screen ${final ? 'leaderboard-final' : 'leaderboard-live'}`} style={{ '--table-rows': players.length + 1 } as CSSProperties}><div className="league-header"><div><span>{heading}</span><h2>{final ? 'FINAL LEAGUE TABLE' : 'THE TABLE'}</h2></div>{!final && <div className="next-round">{finalRound ? <>UP NEXT<br /><b>AWARDS</b></> : <>NEXT ROUND<br /><b>{state.roundIndex + 2} / {state.totalRounds}</b></>}</div>}</div><div className="league-table" data-standings={showCurrent ? 'current' : 'previous'}><div className="league-row league-columns"><span>POS</span><span>MOVE</span><span>PLAYER</span><span>CORRECT</span><span>WRONG / MISSED</span><span>PTS</span></div>{players.map((player, index) => {
     if (final && index < players.length - revealedCount) return <div className="league-row final-row-placeholder" key={`hidden-${player.id}`} aria-hidden="true" />;
     const movement = player.previousRank - player.rank;
+    const designation = final ? finalTableDesignation(index, players.length) : null;
     const champion = final && player.rank === 1;
-    const relegated = final && !champion && player.score === players[players.length - 1]?.score;
-    const bottomZone = index >= players.length - bottomCount && index >= topCount && !champion;
-    return <motion.div className={`league-row ${index < topCount ? 'top-zone' : ''} ${bottomZone ? 'bottom-zone' : ''}`} layout key={player.id} initial={final && !state.finalRevealComplete ? { opacity: 0, y: 14 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: .3, layout: { type: 'spring', stiffness: 260, damping: 26 } }}><b className="position">{player.rank}</b><span className={`movement ${movement > 0 ? 'up' : movement < 0 ? 'down' : ''}`}>{movement > 0 ? `▲ ${movement}` : movement < 0 ? `▼ ${Math.abs(movement)}` : '—'}</span><span className="table-player"><ShirtAvatar avatar={player.avatar} name={player.name} size="sm" /><span className="table-player-name">{player.name}</span>{champion && state.finalRevealComplete && <span className="table-award champion"><Icon name="trophy" size={18} /> CHAMPION</span>}{relegated && <span className="table-award relegated"><span aria-hidden="true">▼</span> RELEGATED</span>}</span><span>{player.correct}</span><span>{player.incorrect + player.missed}</span><strong>{player.score}</strong></motion.div>;
-  })}</div>{!final && <div className="leaderboard-timer" role="progressbar" aria-label="Time until next screen" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}><div className="leaderboard-timer-label"><span>{state.paused ? 'PAUSED' : finalRound ? 'AWARDS UP NEXT' : 'NEXT CLIP'}</span><span>{Math.ceil(Math.max(0, remaining ?? 0) / 1000)}s</span></div><div className="leaderboard-timer-track"><div style={{ width: `${progress}%` }} /></div></div>}</div>;
+    const promoted = designation === 'promoted';
+    const relegated = designation === 'relegated';
+    const bottomZone = final ? relegated : index >= players.length - bottomCount && index >= topCount;
+    const wasCorrect = winners.has(player.id);
+    const previousPoints = wasCorrect ? (state.currentClip?.isBonus ? GAME_CONFIG.bonusPointMultiplier : 1) : 0;
+    const correct = showCurrent ? player.correct : Math.max(0, player.correct - Number(wasCorrect));
+    const wrong = showCurrent ? player.incorrect + player.missed : Math.max(0, player.incorrect + player.missed - Number(!wasCorrect));
+    const score = showCurrent ? player.score : Math.max(0, player.score - previousPoints);
+    return <motion.div className={`league-row ${index < topCount ? 'top-zone' : ''} ${bottomZone ? 'bottom-zone' : ''}`} data-player-id={player.id} layout key={player.id} initial={final && !state.finalRevealComplete ? { opacity: 0, y: 14 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: .3, layout: { type: 'spring', stiffness: 180, damping: 24 } }}><b className="position">{showCurrent ? player.rank : player.previousRank}</b><span className={`movement ${showCurrent && movement > 0 ? 'up' : showCurrent && movement < 0 ? 'down' : ''}`}>{!showCurrent ? '—' : movement > 0 ? `▲ ${movement}` : movement < 0 ? `▼ ${Math.abs(movement)}` : '—'}</span><span className="table-player"><ShirtAvatar avatar={player.avatar} name={player.name} size="sm" /><span className="table-player-name">{player.name}</span>{champion && state.finalRevealComplete && <span className="table-award champion"><Icon name="trophy" size={18} /> CHAMPION</span>}{promoted && <span className="table-award promoted"><span aria-hidden="true">▲</span> PROMOTED</span>}{relegated && <span className="table-award relegated"><span aria-hidden="true">▼</span> RELEGATED</span>}</span><span>{correct}</span><span>{wrong}</span><strong>{score}</strong></motion.div>;
+  })}</div>{!final && <><section className={`table-movements ${showCurrent ? 'table-movements-visible' : ''}`} aria-label="Table movements"><div className="table-movements-heading">TABLE MOVEMENTS {movementPages > 1 && <span>{activePage + 1} / {movementPages}</span>}</div><div className="table-movements-list">{movements.length ? visibleMovements.map((message, index) => <div className="table-movement" key={activePage * MOVEMENTS_PER_PAGE + index}>{message}</div>) : <div className="table-movement">No changes to the table this round.</div>}</div></section><div className="leaderboard-timer" role="progressbar" aria-label="Time until next screen" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}><div className="leaderboard-timer-label"><span>{state.paused ? 'PAUSED' : finalRound ? 'AWARDS UP NEXT' : 'NEXT CLIP'}</span><span>{Math.ceil(Math.max(0, remaining ?? 0) / 1000)}s</span></div><div className="leaderboard-timer-track"><div style={{ width: `${progress}%` }} /></div></div></>}</div>;
 }
 
 function AwardSymbol({ kind }: { kind: 'RELEGATED' | 'HOT_STREAK' | 'CLAIRVOYENT' }) {
@@ -291,19 +356,26 @@ function AwardSymbol({ kind }: { kind: 'RELEGATED' | 'HOT_STREAK' | 'CLAIRVOYENT
   return <svg viewBox="0 0 120 120" fill="none" aria-hidden="true"><path d="M11 60s17-29 49-29 49 29 49 29-17 29-49 29S11 60 11 60Z" stroke="currentColor" strokeWidth="6" /><circle cx="60" cy="60" r="14" stroke="currentColor" strokeWidth="6" /><path d="M60 10v10M60 100v10M24 23l7 7M96 23l-7 7" stroke="currentColor" strokeWidth="4" /></svg>;
 }
 
+const awardPortraits = {
+  RELEGATED: { src: new URL('../data/images/relegated_poch.png', import.meta.url).href, name: 'Mauricio Pochettino' },
+  HOT_STREAK: { src: new URL('../data/images/hot_streak_pep.png', import.meta.url).href, name: 'Pep Guardiola' },
+  CLAIRVOYENT: { src: new URL('../data/images/clairvoyent_jose.png', import.meta.url).href, name: 'José Mourinho' },
+} as const;
+
 function AwardScreen({ state }: { state: HostGameState }) {
   const now = useNow(50);
   const award = state.award;
   if (!award) return null;
   const remaining = state.paused ? state.awardRemainingMs : state.awardDeadlineAt ? state.awardDeadlineAt - now : 0;
-  const progress = Math.max(0, Math.min(100, ((remaining ?? 0) / (state.leaderboardDurationMs * GAME_CONFIG.awardDurationMultiplier)) * 100));
+  const progress = Math.max(0, Math.min(100, ((remaining ?? 0) / (state.voteDurationMs * GAME_CONFIG.awardDurationMultiplier)) * 100));
   const titles = { RELEGATED: 'RELEGATED', HOT_STREAK: 'HOT STREAK', CLAIRVOYENT: 'CLAIRVOYENT' };
-  const descriptions = { RELEGATED: 'A TOUGH DAY AT THE OFFICE.', HOT_STREAK: 'ONE CALL AFTER ANOTHER.', CLAIRVOYENT: 'THEY SAW WHAT THE ROOM DIDN’T.' };
+  const descriptions = { RELEGATED: 'SENT DOWN TO THE CHAMPIONSHIP.', HOT_STREAK: 'ONE CALL AFTER ANOTHER.', CLAIRVOYENT: 'THE SPECIAL ONE.' };
   const ordinal = { RELEGATED: '01', HOT_STREAK: '02', CLAIRVOYENT: '03' };
+  const portrait = awardPortraits[award.kind];
   return <div className={`award-screen award-${award.kind.toLowerCase().replace('_', '-')}`}>
     <div className="award-screen-texture" aria-hidden="true" />
     <div className="award-topbar"><span>GOAL GUESSR <b>/</b> THE AWARDS</span><span>{ordinal[award.kind]} <b>/</b> 03</span></div>
-    <div className="award-main"><motion.div className="award-emblem" initial={{ opacity: 0, scale: .78, rotate: -12 }} animate={{ opacity: 1, scale: 1, rotate: 0 }} transition={{ duration: .42 }}><div className="award-emblem-ring"><AwardSymbol kind={award.kind} /></div><span>END OF MATCH<br /><b>HONOURS</b></span></motion.div>
+    <div className="award-main"><motion.div className="award-portrait" initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: .4 }}><div className="award-portrait-image"><img src={portrait.src} alt={portrait.name} /></div><div className="award-portrait-caption"><span className="award-portrait-icon"><AwardSymbol kind={award.kind} /></span><span>END OF MATCH HONOURS<b>{portrait.name}</b></span><strong>{ordinal[award.kind]}</strong></div></motion.div>
       <div className="award-content"><div className="award-eyebrow">THE END OF MATCH AWARDS <span>/</span> {ordinal[award.kind]}</div><motion.h1 initial={{ x: 28, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ duration: .3 }}>{titles[award.kind]}</motion.h1><p className="award-description">{descriptions[award.kind]}</p><div className="award-metric"><strong>{award.metric}</strong><span>{award.detail}</span></div>
         {award.recipients.length ? <div className={`award-recipients ${award.recipients.length === 1 ? 'award-solo' : ''}`}>{award.recipients.map((player, index) => <motion.div className="award-recipient" key={player.id} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .25, delay: Math.min(index * .055, .6) }}><ShirtAvatar avatar={player.avatar} name={player.name} size="lg" /><span>{player.name}</span></motion.div>)}</div> : <div className="award-empty">NO QUALIFYING PLAYER THIS MATCH</div>}
       </div></div>
@@ -327,34 +399,13 @@ function FinalResults({ state, onPlayAgain, onLobby }: { state: HostGameState; o
 
 type FloatingReaction = { id: number; reaction: Reaction; left: number; drift: number; tilt: number };
 
-function ReactionOverlay({ socket }: { socket: Socket | null }) {
-  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
-  const nextId = useRef(0);
-
-  useEffect(() => {
-    if (!socket) return;
-    const receiveReaction = (value: unknown) => {
-      if (value !== 'cheer' && value !== 'boo') return;
-      const id = ++nextId.current;
-      const item: FloatingReaction = {
-        id,
-        reaction: value,
-        left: 6 + ((id * .381966 + Math.random() * .05) % 1) * 88,
-        drift: (Math.random() - .5) * 50,
-        tilt: (Math.random() - .5) * 24,
-      };
-      setReactions((current) => [...current, item]);
-    };
-    socket.on('game:reaction', receiveReaction);
-    return () => { socket.off('game:reaction', receiveReaction); };
-  }, [socket]);
-
+function ReactionOverlay({ reactions, onDismiss }: { reactions: FloatingReaction[]; onDismiss: (id: number) => void }) {
   return <div className="reaction-overlay" aria-hidden="true">{reactions.map((item) => <span
     key={item.id}
     className={`floating-reaction floating-${item.reaction}`}
     style={{ left: `${item.left}%`, '--reaction-drift': `${item.drift}px`, '--reaction-tilt': `${item.tilt}deg` } as CSSProperties}
-    onAnimationEnd={() => setReactions((current) => current.filter((reaction) => reaction.id !== item.id))}
-  ><Icon name={item.reaction} size={25} /></span>)}</div>;
+    onAnimationEnd={() => onDismiss(item.id)}
+  ><Icon name={item.reaction} size={32} /></span>)}</div>;
 }
 
 function HostToolbar({ state, muted, volume, onMute, onVolume, onFullscreen, onPause, onSkip, onSkipBoard, onLobby }: {
@@ -362,7 +413,7 @@ function HostToolbar({ state, muted, volume, onMute, onVolume, onFullscreen, onP
 }) {
   const active = state.phase !== 'LOBBY' && state.phase !== 'FINAL_RESULTS';
   const awardPhase = state.phase.startsWith('AWARD_');
-  const canSkipClip = ['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VOTE_REVEAL', 'VIDEO_RESUMING'].includes(state.phase);
+  const canSkipClip = ['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VOTE_REVEAL', 'VIDEO_FADE_IN', 'VIDEO_RESUMING'].includes(state.phase);
   return <aside className="host-toolbar"><button title={muted ? 'Unmute sound' : 'Mute sound'} onClick={onMute}><Icon name={muted ? 'mute' : 'sound'} /></button><input aria-label="Host volume" type="range" min="0" max="1" step="0.05" value={volume} onChange={(event) => onVolume(Number(event.target.value))} /><button title="Fullscreen" onClick={onFullscreen}><Icon name="fullscreen" /></button>{active && <button title={state.paused ? 'Resume game' : 'Pause game'} onClick={onPause}><Icon name={state.paused ? 'play' : 'pause'} /></button>}{canSkipClip && <button title="Skip this broken clip" onClick={onSkip}><Icon name="skip" /></button>}{(state.phase === 'LEADERBOARD' || awardPhase) && <button className="toolbar-text" disabled={state.paused} onClick={onSkipBoard}>NEXT</button>}{active && <button className="toolbar-exit" onClick={onLobby}>LOBBY</button>}</aside>;
 }
 
@@ -372,8 +423,11 @@ export function HostApp() {
   const [accessError, setAccessError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
+  const [ownsAudio, setOwnsAudio] = useState(false);
   const [volume, setVolume] = useState(0.55);
+  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
   const audio = useHostAudio();
+  const nextReactionId = useRef(0);
   const lastPhase = useRef<GamePhase | null>(null);
   const lastPlayerCount = useRef(0);
   const winnerSoundPlayed = useRef(false);
@@ -396,10 +450,26 @@ export function HostApp() {
       }
     };
     connection.on('connect', register);
+    connection.on('disconnect', () => setOwnsAudio(false));
+    connection.on('host:audio-owner', (owner: boolean) => setOwnsAudio(owner));
     connection.on('game:state', (next: HostGameState) => setState(next));
+    connection.on('game:reaction', (value: unknown) => {
+      if (value !== 'cheer' && value !== 'boo') return;
+      const id = ++nextReactionId.current;
+      const reaction: FloatingReaction = {
+        id,
+        reaction: value,
+        left: 6 + ((id * .381966 + Math.random() * .05) % 1) * 88,
+        drift: (Math.random() - .5) * 50,
+        tilt: (Math.random() - .5) * 24,
+      };
+      setReactions((current) => [...current, reaction]);
+    });
     connection.on('connect_error', () => setAccessError('Trying to reconnect to the game server…'));
     return () => { connection.disconnect(); };
   }, []);
+
+  useEffect(() => { audio.setMuted(muted || !ownsAudio); }, [audio, muted, ownsAudio]);
 
   useEffect(() => {
     if (!state) return;
@@ -459,18 +529,20 @@ export function HostApp() {
   else if (state.phase === 'COUNTDOWN') screen = <div className="video-phase-overlay"><div className="video-topline">ROUND {state.roundIndex + 1} OF {state.totalRounds}{state.currentClip?.isBonus && <i className="bonus-round-tag">2× BONUS</i>}</div><div className="shooter-card"><span>UP NEXT</span><b>{state.currentClip?.playerName}</b></div><Countdown endsAt={state.countdownEndsAt} /></div>;
   else if (state.phase === 'VIDEO_PLAYING') screen = <div className="video-playing-label"><span>ROUND {state.roundIndex + 1} / {state.totalRounds}{state.currentClip?.isBonus && <i className="bonus-round-tag">2× BONUS</i>}</span><b>{state.currentClip?.playerName}</b></div>;
   else if (state.phase === 'VOTING') screen = <VoteHud state={state} />;
-  else if (state.phase === 'VOTE_REVEAL') screen = <VoteReveal state={state} />;
-  else if (state.phase === 'VIDEO_RESUMING') screen = <div className="resume-overlay"><span></span><b>WATCH THE REPLAY</b></div>;
+  else if (state.phase === 'VOTE_REVEAL' || state.phase === 'VIDEO_FADE_IN') screen = <VoteRevealTransition state={state} />;
+  else if (state.phase === 'VIDEO_RESUMING') screen = <div className="resume-overlay" />;
   else if (state.phase === 'ROUND_RESULT') screen = <RoundResult state={state} />;
   else if (state.phase === 'LEADERBOARD') screen = <Leaderboard state={state} />;
+  else if (state.phase === 'GAME_OVER') screen = <GameOver state={state} />;
   else if (state.phase.startsWith('AWARD_')) screen = <AwardScreen state={state} />;
   else screen = <FinalResults state={state} onPlayAgain={() => call('host:play-again')} onLobby={returnLobby} />;
 
-  return <div className={`host-app ${['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VIDEO_RESUMING'].includes(state.phase) ? 'video-active' : ''}`}>
-    <HostVideo state={state} socket={socket} muted={muted} volume={volume} />
-    <PhaseWipe phaseKey={state.phase}>{screen}</PhaseWipe>
-    <ReactionOverlay socket={socket} />
-    <HostToolbar state={state} muted={muted} volume={volume} onMute={() => { const next = !muted; setMuted(next); audio.setMuted(next); }} onVolume={(next) => { setVolume(next); audio.setVolume(next); }} onFullscreen={fullscreen} onPause={() => call('host:toggle-pause')} onSkip={() => call('host:skip-clip')} onSkipBoard={() => socket?.emit('host:skip-leaderboard')} onLobby={returnLobby} />
+  return <div className={`host-app ${['COUNTDOWN', 'VIDEO_PLAYING', 'VOTING', 'VIDEO_FADE_IN', 'VIDEO_RESUMING'].includes(state.phase) ? 'video-active' : ''}`}>
+    <HostVideo state={state} socket={socket} muted={muted || !ownsAudio} volume={volume} />
+    <PhaseWipe phaseKey={state.phase === 'VIDEO_FADE_IN' ? 'VOTE_REVEAL' : state.phase}>{screen}</PhaseWipe>
+    <ReactionOverlay reactions={reactions} onDismiss={(id) => setReactions((current) => current.filter((reaction) => reaction.id !== id))} />
+    <HostToolbar state={state} muted={muted} volume={volume} onMute={() => setMuted((current) => !current)} onVolume={(next) => { setVolume(next); audio.setVolume(next); }} onFullscreen={fullscreen} onPause={() => call('host:toggle-pause')} onSkip={() => call('host:skip-clip')} onSkipBoard={() => socket?.emit('host:skip-leaderboard')} onLobby={returnLobby} />
+    {!ownsAudio && <div className="host-audio-notice">AUDIO IS ACTIVE IN ANOTHER HOST TAB</div>}
     {state.devMode && <div className="dev-controls"><span>DEV</span><button onClick={() => call('host:dev-add-bot')}>+ BOT</button><button onClick={() => socket?.emit('host:dev-advance')}>ADVANCE</button><small>{secondsLeft(state.deadlineAt ?? state.countdownEndsAt, now)}s</small></div>}
     {toast && <motion.div className="host-toast" initial={{ y: -20, opacity: 0 }} animate={{ y: 0, opacity: 1 }}>{toast}</motion.div>}
   </div>;

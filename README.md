@@ -62,7 +62,7 @@ The host can adjust the voting and table durations. Before the bonus rounds, a d
 
 During the resumed clip, round result, and leaderboard, players can tap **CHEER** or **BOO** as often as they like. Small, silent icons rise briefly on the TV.
 
-After the last round, Relegated, Hot Streak, and Clairvoyent awards each appear for twice the selected table duration. The final table then reveals from the bottom up at two seconds per row. See the [playing guide](docs/playing.md#awards-and-final-results) for how the awards are chosen.
+After the last round, a Game Over screen lasts for the selected table duration. Relegated, Hot Streak, and Clairvoyent awards then each appear for 1.5 times the selected voting duration. The final table reveals from the bottom up at two seconds per row. See the [playing guide](docs/playing.md#awards-and-final-results) for how the awards are chosen.
 
 TV host controls sit discreetly at the bottom-right:
 

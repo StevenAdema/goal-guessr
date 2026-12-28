@@ -130,12 +130,18 @@ emitAllStates = (): void => {
   }
 };
 
+const updateHostAudioOwner = (): void => {
+  const ownerId = [...hostSockets].at(-1);
+  for (const socketId of hostSockets) io.sockets.sockets.get(socketId)?.emit('host:audio-owner', socketId === ownerId);
+};
+
 const detachRole = (socketId: string): void => {
   const role = roles.get(socketId);
   if (!role) return;
   roles.delete(socketId);
   if (role.kind === 'host') {
     hostSockets.delete(socketId);
+    updateHostAudioOwner();
     return;
   }
   const socketIds = playerSockets.get(role.playerId);
@@ -143,6 +149,16 @@ const detachRole = (socketId: string): void => {
   if (!socketIds || socketIds.size === 0) {
     playerSockets.delete(role.playerId);
     game.disconnectPlayer(role.playerId);
+  }
+};
+
+const detachPlayerSessions = (playerId: string, reason: 'left' | 'removed'): void => {
+  const socketIds = playerSockets.get(playerId);
+  if (!socketIds) return;
+  playerSockets.delete(playerId);
+  for (const socketId of socketIds) {
+    roles.delete(socketId);
+    io.sockets.sockets.get(socketId)?.emit('player:left', reason);
   }
 };
 
@@ -157,6 +173,7 @@ io.on('connection', (socket) => {
     detachRole(socket.id);
     roles.set(socket.id, { kind: 'host' });
     hostSockets.add(socket.id);
+    updateHostAudioOwner();
     callback?.({ ok: true });
     emitState(socket);
   });
@@ -166,7 +183,8 @@ io.on('connection', (socket) => {
     callback?.(result);
     if (!result.ok) return;
     const playerId = result.player.id;
-    detachRole(socket.id);
+    const previousRole = roles.get(socket.id);
+    if (previousRole?.kind !== 'player' || previousRole.playerId !== playerId) detachRole(socket.id);
     roles.set(socket.id, { kind: 'player', playerId });
     const socketIds = playerSockets.get(playerId) ?? new Set<string>();
     socketIds.add(socket.id);
@@ -178,6 +196,14 @@ io.on('connection', (socket) => {
     const role = roles.get(socket.id);
     if (!role || role.kind !== 'player') return callback?.({ ok: false, error: 'Join the game first.' });
     callback?.(game.setJersey(role.playerId, jersey));
+  });
+
+  socket.on('player:leave', (callback?: (result: { ok: boolean; error?: string }) => void) => {
+    const role = roles.get(socket.id);
+    if (!role || role.kind !== 'player') return callback?.({ ok: false, error: 'Join the game first.' });
+    const result = game.removePlayer(role.playerId);
+    if (result.ok) detachPlayerSessions(role.playerId, 'left');
+    callback?.(result);
   });
 
   socket.on('player:vote', (choice: unknown, callback?: (result: { ok: boolean; error?: string }) => void) => {
@@ -195,7 +221,7 @@ io.on('connection', (socket) => {
       callback?.({ ok: false });
       return;
     }
-    for (const socketId of hostSockets) io.to(socketId).emit('game:reaction', reaction);
+    for (const socketId of hostSockets) io.sockets.sockets.get(socketId)?.emit('game:reaction', reaction);
     callback?.({ ok: true });
   });
 
@@ -247,7 +273,9 @@ io.on('connection', (socket) => {
   });
   socket.on('host:remove-player', (playerId: unknown, callback?: (result: { ok: boolean; error?: string }) => void) => {
     if (!requireHost(socket) || typeof playerId !== 'string') return callback?.({ ok: false, error: 'Host permission required.' });
-    callback?.(game.removePlayer(playerId));
+    const result = game.removePlayer(playerId);
+    if (result.ok) detachPlayerSessions(playerId, 'removed');
+    callback?.(result);
   });
   socket.on('host:dev-add-bot', (callback?: (result: { ok: boolean; error?: string }) => void) => {
     if (!requireHost(socket)) return callback?.({ ok: false, error: 'Host permission required.' });

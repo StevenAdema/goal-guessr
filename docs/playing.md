@@ -22,7 +22,7 @@ npm start
 
 On the Mac, open `http://localhost:3000/host` in Chrome and move it to the TV. The terminal also prints a player join URL and the number of clips found. If you use a custom `PORT`, use the URLs printed in the terminal instead.
 
-Players scan the QR code on the TV or type the displayed address into their phone browser. They choose a unique name of 1–16 characters. Names are not case-sensitive; leading and trailing spaces are removed. In the waiting room, choose a solid shirt and its color, or stripes and both colors. Shirts can be changed until the match starts. The host can remove a player from the lobby, and one connected player is enough to start.
+Players scan the QR code on the TV or type the displayed address into their phone browser. They choose a unique name of 1–16 characters. Names are not case-sensitive; leading and trailing spaces are removed. In the waiting room, choose a solid shirt and its color, or stripes and both colors. Shirts can be changed until the match starts. Select **GO BACK** to leave the lobby and choose a different name. The host can also remove a player; one connected player is enough to start.
 
 ## Add or change clips
 
@@ -52,12 +52,12 @@ The game scans the folder when the server starts. After adding, removing, or ren
 
 ## Run a match
 
-1. In the TV lobby, choose 5, 10, 15, 20, or **All** regular clips, and select 0–5 bonus clips. The defaults are **All** regular clips and zero bonus clips. Choices requiring more clips than are available are disabled.
+1. In the TV lobby, choose 1, 5, 10, 15, 20, or **All** regular clips, and select 0–5 bonus clips. To play exactly one round, select **1** and leave bonus rounds at **0**. The defaults are **All** regular clips and zero bonus clips. Choices requiring more clips than are available are disabled.
 2. Choose **Voting** time (5, 10, 15, 20, or 30 seconds) and **Table** time (3, 5, 7, 10, or 15 seconds). The defaults are 10 and 7 seconds respectively. Select **Start Match**. New players cannot join until the lobby reopens, but existing players can reconnect.
-3. Watch the TV. After the clip freezes, tap **GOAL** or **NO GOAL** on your phone. Your first choice is final. Voting ends when everyone connected has voted or the timer runs out. The TV reveals the room's choices, then resumes the clip to reveal the answer.
-4. During the resumed video, the round result, and the table, tap **CHEER** or **BOO** on your phone as often as you like. A silent icon for each tap rises briefly on the TV. After the result, check the table between rounds. Its progress bar drains until the next clip; the host can select **NEXT** to advance sooner.
+3. Watch the TV. After the clip freezes, tap **GOAL** or **NO GOAL** on your phone. Your first choice is final. Voting ends when everyone connected has voted or the timer runs out. The TV reveals the room's choices, then fades back to the frozen clip and holds it briefly before playing the answer.
+4. During the resumed video, the round result, and the table, tap **CHEER** or **BOO** on your phone as often as you like. A silent icon for each tap rises briefly on the TV. After the result, check the table and its movement notes between rounds. If there are many changes, the notes rotate through pages during the table time. Its progress bar drains until the next clip; the host can select **NEXT** to advance sooner.
 5. If bonus clips were selected, a double-points screen appears before the first one. It lasts for the selected voting time and shows a draining progress bar. The bonus clips then play after the regular clips.
-6. After the final round, the award screens appear, followed by the final table revealing from bottom to top at two seconds per row. The champion or tied champions appear as the top row is revealed.
+6. After the final round, the Game Over screen displays for the selected table duration. The award screens follow, then the final table reveals from bottom to top at two seconds per row. The champion or tied champions appear as the top row is revealed.
 
 Bonus rounds are additional: for example, selecting 10 regular and 3 bonus clips makes a 13-round match. The game balances goals and misses across the entire selection as closely as the available clips permit, then shuffles without repeating a clip.
 
@@ -70,13 +70,15 @@ Bonus rounds are additional: for example, selecting 10 regular and 3 bonus clips
 
 ## Awards and final results
 
-Each award screen stays up for twice the selected table duration, unless the host skips it. For example, a 7-second table setting gives each award 14 seconds:
+Each award screen stays up for 1.5 times the selected voting duration, unless the host skips it. For example, a 10-second voting setting gives each award 15 seconds:
 
 - **Relegated:** the lowest score. Players tied for the lowest score share the award.
 - **Hot Streak:** the longest run of consecutive correct predictions. Wrong or missed predictions break the streak; players with the same longest streak share the award.
 - **Clairvoyent:** the strongest correct minority prediction. Players who made the winning prediction share the award.
 
 For Clairvoyent, correct voters must be outnumbered by incorrect voters; missed votes do not count toward the split. A round with exactly one correct player takes priority. Within that group—or among all other qualifying minority rounds if no solo pick exists—the smallest proportion of correct voters wins. For example, one correct vote against seven incorrect votes beats two correct votes against six incorrect votes. If no round qualifies, the screen shows no award.
+
+On the final table, the top two rows are labelled Promoted and the bottom two Relegated. Tied scores are ordered by player name for these row-based labels, while all players tied for first remain champions. With fewer than four players, the promotion rows take priority where the zones overlap. The separate Relegated award above is shared by all players tied for the lowest score.
 
 ## Host controls and replay
 
@@ -91,3 +93,4 @@ The host's controls are at the bottom-right of the TV screen. They include volum
 - **A player disconnects:** Reopen or refresh the controller in the same browser. Its saved session can recover the player while the server remains running. A server restart clears the match.
 - **A clip fails or won't load:** Use the host's skip control. Check that the MP4 plays in Chrome and that its filename and pause time are valid, then restart the server after making changes. If the host browser displays **PLAY CLIP**, click it to allow playback.
 - **No sound:** Check the TV/computer output, host mute and volume controls, and click **Start Match** on the host display to allow browser audio.
+- **Clip audio sounds distorted or echoey:** Close extra host tabs, check the Mac and TV audio output settings, and compare the original MP4 in Chrome. Only the most recently opened host display plays audio; the others are muted to prevent overlapping playback. The game does not alter the clip's audio.

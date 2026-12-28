@@ -2,6 +2,14 @@ import assert from 'node:assert/strict';
 import { calculateAwards, type RoundHistory } from '../server/awards.js';
 import { AVATARS } from '../shared/config.js';
 import type { PublicPlayer } from '../shared/types.js';
+import { finalTableDesignation } from '../src/lib/standings.js';
+
+assert.deepEqual([1, 2, 3, 4, 5, 5, 5].map((_, index, table) => finalTableDesignation(index, table.length)), ['promoted', 'promoted', null, null, null, 'relegated', 'relegated'], 'exactly the top and bottom two rows receive labels');
+assert.deepEqual([1, 1, 1, 1, 1].map((_, index, table) => finalTableDesignation(index, table.length)), ['promoted', 'promoted', null, 'relegated', 'relegated'], 'ties do not expand the promotion or relegation zones');
+assert.deepEqual([1, 2, 3].map((_, index, table) => finalTableDesignation(index, table.length)), ['promoted', 'promoted', 'relegated'], 'promotion takes priority when zones overlap in small groups');
+assert.deepEqual([1, 2].map((_, index, table) => finalTableDesignation(index, table.length)), ['promoted', 'promoted']);
+assert.deepEqual([1].map((_, index, table) => finalTableDesignation(index, table.length)), ['promoted']);
+assert.equal(finalTableDesignation(0, 0), null);
 
 const players: PublicPlayer[] = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, name: `Player ${i}`, avatar: AVATARS[i], connected: true, score: i < 2 ? 0 : i, correct: i, incorrect: 0, missed: 0, rank: i + 1, previousRank: i + 1, simulated: false }));
 const round = (correct: string[], incorrectCount: number): RoundHistory => ({ correct, incorrectCount, minority: [], split: correct.length > 0 && correct.length === incorrectCount });

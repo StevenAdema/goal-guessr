@@ -5,15 +5,18 @@ export const GAME_CONFIG = {
   bonusPointMultiplier: 2,
   voteDurationMs: 10_000,
   voteRevealDurationMs: 3_000,
+  voteRevealExtraHoldMs: 1_000,
+  videoFadeDurationMs: 1_500,
+  videoFadeHoldMs: 500,
   resultDurationMs: 3_000,
   leaderboardDurationMs: 7_000,
-  awardDurationMultiplier: 2,
+  awardDurationMultiplier: 1.5,
   countdownDurationMs: 3_000,
   finalRevealLeadMs: 2_000,
   finalRevealRowMs: 2_000,
   videoLoadTimeoutMs: 15_000,
   reconnectGraceMs: 60_000,
-  roundOptions: [5, 10, 15, 20] as const,
+  roundOptions: [1, 5, 10, 15, 20] as const,
   videoDirectory: 'data/videos',
 } as const;
 
@@ -23,10 +26,12 @@ export type GamePhase =
   | 'VIDEO_PLAYING'
   | 'VOTING'
   | 'VOTE_REVEAL'
+  | 'VIDEO_FADE_IN'
   | 'VIDEO_RESUMING'
   | 'ROUND_RESULT'
   | 'LEADERBOARD'
   | 'BONUS_INTRO'
+  | 'GAME_OVER'
   | 'AWARD_RELEGATED'
   | 'AWARD_HOT_STREAK'
   | 'AWARD_CLAIRVOYENT'

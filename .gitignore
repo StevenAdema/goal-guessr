@@ -209,6 +209,8 @@ cython_debug/
 tempCodeRunnerFile.py
 
 # Node / GOAL GUESSR local runtime
+!src/lib/
+!src/lib/*.ts
 node_modules/
 dist/
 .DS_Store
