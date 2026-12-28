@@ -208,6 +208,13 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
+# Node / GOAL PANIC local runtime
+node_modules/
+dist/
+.DS_Store
+# Clips are supplied locally for each game night and can be large.
+data/videos/
+
 # Ruff stuff:
 .ruff_cache/
 
