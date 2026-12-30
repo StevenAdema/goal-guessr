@@ -12,6 +12,8 @@ assert.deepEqual(describeTableMovements([player('Alex', 1, 1), player('Blair', 1
 const crowded = Array.from({ length: 15 }, (_, i) => player(`Player ${i + 1}`, 1, i < 7 ? 1 : 8));
 assert.equal(describeTableMovements(crowded).length, 7, 'large changes produce one concise note per player who moved ahead');
 assert.match(describeTableMovements(crowded)[0], /Player 8 and 7 others/);
-assert.deepEqual([0, 699, 700, 1399, 1400, 2100].map((elapsed) => movementPage(elapsed, 2100, 15)), [0, 0, 1, 1, 2, 2], 'the complete list rotates through three pages within the table time');
+assert.deepEqual([0, 699, 700, 1399, 1400, 2100].map((elapsed) => movementPage(elapsed, 2100, 7)), [0, 0, 1, 1, 2, 2], 'seven single-column notes rotate through three pages within the table time');
+assert.equal(movementPage(2100, 2100, 15), 4, 'the last page remains visible up to the deadline');
+assert.equal(movementPage(1400, 2100, 5, 2), 2, 'wrapped notes can use smaller pages within the same time');
 assert.equal(movementPage(-100, 2100, 0), 0);
 console.log('Table movement descriptions passed.');

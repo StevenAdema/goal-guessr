@@ -319,6 +319,14 @@ export class GameEngine {
     return { ok: true };
   }
 
+  previousAward(): { ok: boolean } {
+    const index = this.phase === 'FINAL_RESULTS' ? awardPhases.length : awardPhases.indexOf(this.phase);
+    if (this.paused || index < 0) return { ok: false };
+    if (index === 0) this.beginAwards();
+    else this.showAward(index - 1);
+    return { ok: true };
+  }
+
   playAgain(): { ok: boolean; error?: string } {
     if (this.phase !== 'FINAL_RESULTS') return { ok: false, error: 'Finish the current game first.' };
     if (!this.finalRevealComplete) return { ok: false, error: 'Wait for the final table to finish revealing.' };
@@ -426,7 +434,7 @@ export class GameEngine {
         this.advanceAfterLeaderboard();
         break;
       case 'GAME_OVER':
-        this.showFirstAward();
+        this.showAward(0);
         break;
       case 'AWARD_RELEGATED':
       case 'AWARD_HOT_STREAK':
@@ -442,6 +450,8 @@ export class GameEngine {
   hostState(joinUrl: string): HostGameState {
     const resultVisible = this.phase === 'ROUND_RESULT' || this.phase === 'LEADERBOARD' || this.phase === 'FINAL_RESULTS';
     const revealVisible = this.phase === 'VOTE_REVEAL' || this.phase === 'VIDEO_FADE_IN';
+    const eligibleVoters = [...this.players.values()].filter((player) => player.connected);
+    const pendingVoters = eligibleVoters.filter((player) => !player.vote);
     const awardIndex = awardPhases.indexOf(this.phase);
     return {
       phase: this.phase,
@@ -476,8 +486,9 @@ export class GameEngine {
       joinUrl,
       deadlineAt: this.deadlineAt,
       countdownEndsAt: this.countdownEndsAt,
-      voteCount: [...this.players.values()].filter((player) => player.connected && player.vote).length,
-      eligibleVoteCount: [...this.players.values()].filter((player) => player.connected).length,
+      voteCount: eligibleVoters.length - pendingVoters.length,
+      eligibleVoteCount: eligibleVoters.length,
+      waitingForPlayerName: this.phase === 'VOTING' && pendingVoters.length === 1 ? pendingVoters[0].name : null,
       reveal: revealVisible ? this.voteReveal() : null,
       result: resultVisible && this.currentClip
         ? { outcome: this.currentClip.outcome, winners: this.correctPlayers().map((player) => this.revealPlayer(player)) }
@@ -581,7 +592,15 @@ export class GameEngine {
     const voters = [...this.players.values()].filter((player) => player.vote);
     const correctVoters = voters.filter((player) => player.vote === this.currentClip!.outcome);
     const otherCount = voters.length - correctVoters.length;
-    this.history.push({ correct: correctVoters.map((player) => player.id), incorrectCount: otherCount, minority: correctVoters.length > 0 && correctVoters.length < otherCount ? correctVoters.map((player) => player.id) : [], split: voters.length > 0 && correctVoters.length === otherCount });
+    const correctIds = correctVoters.map((player) => player.id);
+    this.history.push({
+      playerName: this.currentClip.playerName,
+      outcome: this.currentClip.outcome,
+      correct: correctIds,
+      incorrectCount: otherCount,
+      minority: correctIds.length < otherCount ? correctIds : [],
+      split: voters.length > 0 && correctIds.length === otherCount,
+    });
     for (const player of this.players.values()) player.previousRank = player.rank;
     for (const player of this.players.values()) {
       const correct = player.vote === this.currentClip.outcome;
@@ -643,26 +662,22 @@ export class GameEngine {
     this.onChange();
   }
 
-  private showFirstAward(): void {
-    this.phase = 'AWARD_RELEGATED';
+  private showAward(index: number): void {
+    this.phase = awardPhases[index];
     this.finalRevealStartedAt = null;
     this.finalRevealComplete = false;
-    this.schedule('award-end', this.voteDurationMs * GAME_CONFIG.awardDurationMultiplier);
+    this.schedule('award-end', this.voteDurationMs);
     this.onChange();
   }
 
   private advanceAward(): void {
     const index = awardPhases.indexOf(this.phase);
     if (index < 0) return;
-    if (index < awardPhases.length - 1) {
-      this.phase = awardPhases[index + 1];
-      this.schedule('award-end', this.voteDurationMs * GAME_CONFIG.awardDurationMultiplier);
-    } else {
-      this.phase = 'FINAL_RESULTS';
-      this.finalRevealStartedAt = Date.now();
-      this.finalRevealComplete = false;
-      this.schedule('final-reveal-complete', GAME_CONFIG.finalRevealLeadMs + Math.max(0, this.players.size - 1) * GAME_CONFIG.finalRevealRowMs);
-    }
+    if (index < awardPhases.length - 1) return this.showAward(index + 1);
+    this.phase = 'FINAL_RESULTS';
+    this.finalRevealStartedAt = Date.now();
+    this.finalRevealComplete = false;
+    this.schedule('final-reveal-complete', GAME_CONFIG.finalRevealLeadMs + Math.max(0, this.players.size - 1) * GAME_CONFIG.finalRevealRowMs);
     this.onChange();
   }
 
@@ -716,7 +731,7 @@ export class GameEngine {
         if (awardPhases.includes(this.phase)) this.advanceAward();
         return;
       case 'game-over-end':
-        if (this.phase === 'GAME_OVER') this.showFirstAward();
+        if (this.phase === 'GAME_OVER') this.showAward(0);
         return;
       case 'final-reveal-complete':
         if (this.phase === 'FINAL_RESULTS') {

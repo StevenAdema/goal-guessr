@@ -11,20 +11,6 @@ export function Logo({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function FootballGraphic({ className = '' }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 280 280" fill="none" aria-hidden="true">
-      <circle cx="140" cy="140" r="112" stroke="currentColor" strokeWidth="1.5" />
-      <circle cx="140" cy="140" r="98" stroke="currentColor" strokeWidth="1" />
-      <path d="M140 81 184 113 167 166h-54l-17-53 44-32Z" stroke="currentColor" strokeWidth="2" />
-      <path d="M140 81V43m44 70 36-12m-53 65 22 33m-76-33-22 33m5-86-36-12" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M109 46 140 32l31 14m53 49 12 31-7 34m-42 45-19 18h-55l-20-18m-42-45-7-34 12-31" stroke="currentColor" strokeWidth="1.5" />
-      <ellipse cx="140" cy="140" rx="136" ry="71" transform="rotate(-29 140 140)" stroke="currentColor" strokeWidth="1" />
-      <ellipse cx="140" cy="140" rx="135" ry="72" transform="rotate(28 140 140)" stroke="currentColor" strokeWidth=".75" opacity=".55" />
-    </svg>
-  );
-}
-
 export function ShirtAvatar({ avatar, name, size = 'md' }: { avatar: AvatarStyle; name: string; size?: 'sm' | 'md' | 'lg' }) {
   const style = {
     '--shirt-base': avatar.base,
@@ -41,7 +27,7 @@ export function ShirtAvatar({ avatar, name, size = 'md' }: { avatar: AvatarStyle
 export function PlayerChip({ player, compact = false }: { player: Pick<PublicPlayer, 'name' | 'avatar' | 'connected'> | VoteRevealPlayer; compact?: boolean }) {
   return (
     <motion.div className={`player-chip ${!player.connected ? 'player-offline' : ''} ${compact ? 'player-chip-compact' : ''}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} layout>
-      <ShirtAvatar avatar={player.avatar} name={player.name} size="sm" />
+      <ShirtAvatar avatar={player.avatar} name={player.name} size="md" />
       <span>{player.name}</span>
       {!player.connected && <i className="offline-mark">OFF</i>}
     </motion.div>
@@ -70,6 +56,8 @@ export function SectionLabel({ children }: { children: ReactNode }) {
   return <div className="section-label"><span />{children}<span /></div>;
 }
 
+export const PHASE_WIPE_MS = 260;
+
 export function PhaseWipe({ children, phaseKey }: { children: ReactNode; phaseKey: string }) {
-  return <AnimatePresence mode="wait" initial={false}><motion.div key={phaseKey} className="phase-screen" initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ duration: 0.26, ease: 'easeOut' }}>{children}</motion.div></AnimatePresence>;
+  return <AnimatePresence mode="wait" initial={false}><motion.div key={phaseKey} className="phase-screen" initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ duration: PHASE_WIPE_MS / 1000, ease: 'easeOut' }}>{children}</motion.div></AnimatePresence>;
 }

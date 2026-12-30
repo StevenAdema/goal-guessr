@@ -135,6 +135,11 @@ for (const next of ['AWARD_HOT_STREAK', 'AWARD_CLAIRVOYENT', 'FINAL_RESULTS'] as
   host.emit('host:dev-advance');
   await until(() => currentHostState()?.phase === next, `award sequence ${next}`);
 }
+assert.equal((await ack<{ ok: boolean }>(player, 'host:previous-award')).ok, false, 'players cannot rewind awards');
+assert.equal((await ack<{ ok: boolean }>(host, 'host:previous-award')).ok, true);
+await until(() => currentHostState()?.phase === 'AWARD_CLAIRVOYENT' && currentPlayerState()?.phase === 'AWARD_CLAIRVOYENT', 'previous award on host and controller');
+host.emit('host:skip-leaderboard');
+await until(() => currentHostState()?.phase === 'FINAL_RESULTS', 'return to final reveal');
 await until(() => currentHostState()?.finalRevealComplete === true, 'champion reveal');
 assert.equal(currentHostState()?.totalRounds, 5, 'five rounds completed');
 assert.equal(currentPlayerState()?.player?.correct, currentPlayerState()?.player?.score, 'one point exactly per correct prediction');

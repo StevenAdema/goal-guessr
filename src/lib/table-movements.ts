@@ -2,10 +2,10 @@ import type { PublicPlayer } from '../../shared/types';
 
 type Standing = Pick<PublicPlayer, 'id' | 'name' | 'rank' | 'previousRank'>;
 
-export const MOVEMENTS_PER_PAGE = 6;
+export const MAX_MOVEMENTS_PER_PAGE = 3;
 
-export function movementPage(elapsedMs: number, availableMs: number, count: number): number {
-  const pages = Math.max(1, Math.ceil(count / MOVEMENTS_PER_PAGE));
+export function movementPage(elapsedMs: number, availableMs: number, count: number, perPage = MAX_MOVEMENTS_PER_PAGE): number {
+  const pages = Math.max(1, Math.ceil(count / perPage));
   return Math.min(pages - 1, Math.floor(Math.max(0, elapsedMs) / Math.max(1, availableMs) * pages));
 }
 

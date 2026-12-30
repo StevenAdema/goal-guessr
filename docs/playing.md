@@ -54,10 +54,10 @@ The game scans the folder when the server starts. After adding, removing, or ren
 
 1. In the TV lobby, choose 1, 5, 10, 15, 20, or **All** regular clips, and select 0–5 bonus clips. To play exactly one round, select **1** and leave bonus rounds at **0**. The defaults are **All** regular clips and zero bonus clips. Choices requiring more clips than are available are disabled.
 2. Choose **Voting** time (5, 10, 15, 20, or 30 seconds) and **Table** time (3, 5, 7, 10, or 15 seconds). The defaults are 10 and 7 seconds respectively. Select **Start Match**. New players cannot join until the lobby reopens, but existing players can reconnect.
-3. Watch the TV. After the clip freezes, tap **GOAL** or **NO GOAL** on your phone. Your first choice is final. Voting ends when everyone connected has voted or the timer runs out. The TV reveals the room's choices, then fades back to the frozen clip and holds it briefly before playing the answer.
-4. During the resumed video, the round result, and the table, tap **CHEER** or **BOO** on your phone as often as you like. A silent icon for each tap rises briefly on the TV. After the result, check the table and its movement notes between rounds. If there are many changes, the notes rotate through pages during the table time. Its progress bar drains until the next clip; the host can select **NEXT** to advance sooner.
+3. Watch the TV. After the clip freezes, tap **GOAL** or **NO GOAL** on your phone. Your first choice is final. When one connected player still needs to vote, their name appears below the vote count. Voting ends when everyone connected has voted or the timer runs out. The TV reveals the room's choices, then fades back to the frozen clip and holds it briefly before playing the answer.
+4. During the resumed video, the round result, and the table, tap **CHEER** or **BOO** on your phone as often as you like. A silent icon for each tap rises briefly on the TV. Between rounds, look below the table for a list of changes in position. The TV shows up to three notes at a time and cycles through the pages automatically. The host can select **NEXT** to advance sooner.
 5. If bonus clips were selected, a double-points screen appears before the first one. It lasts for the selected voting time and shows a draining progress bar. The bonus clips then play after the regular clips.
-6. After the final round, the Game Over screen displays for the selected table duration. The award screens follow, then the final table reveals from bottom to top at two seconds per row. The champion or tied champions appear as the top row is revealed.
+6. After the final round, a ball bounces across the Game Over screen for the selected table duration. The awards begin when the ball leaves the right edge. The final table then reveals from bottom to top at two seconds per row. The champion or tied champions appear as the top row is revealed.
 
 Bonus rounds are additional: for example, selecting 10 regular and 3 bonus clips makes a 13-round match. The game balances goals and misses across the entire selection as closely as the available clips permit, then shuffles without repeating a clip.
 
@@ -70,17 +70,21 @@ Bonus rounds are additional: for example, selecting 10 regular and 3 bonus clips
 
 ## Awards and final results
 
-Each award screen stays up for 1.5 times the selected voting duration, unless the host skips it. For example, a 10-second voting setting gives each award 15 seconds:
+The bouncing ball crosses the screen once per award. Each award lasts as long as the selected voting time unless the host skips it.
 
 - **Relegated:** the lowest score. Players tied for the lowest score share the award.
 - **Hot Streak:** the longest run of consecutive correct predictions. Wrong or missed predictions break the streak; players with the same longest streak share the award.
-- **Clairvoyent:** the strongest correct minority prediction. Players who made the winning prediction share the award.
+- **Clairvoyent** rewards players who correctly predicted a shot when most voters disagreed.
 
-For Clairvoyent, correct voters must be outnumbered by incorrect voters; missed votes do not count toward the split. A round with exactly one correct player takes priority. Within that group—or among all other qualifying minority rounds if no solo pick exists—the smallest proportion of correct voters wins. For example, one correct vote against seven incorrect votes beats two correct votes against six incorrect votes. If no round qualifies, the screen shows no award.
+For Clairvoyent, only votes cast count. A round qualifies when at least one player was right and more players were wrong. A single correct pick takes priority, so one against seven beats two against six. If several rounds had just one correct voter, the screen shows all those calls together with the player, round number and shot.
+
+Otherwise, the round with the most wrong votes per correct vote wins. If two rounds have the same ratio, the earlier round wins. Everyone who called the winning shot correctly shares the award. If no round qualifies, the screen shows no award.
 
 On the final table, the top two rows are labelled Promoted and the bottom two Relegated. Tied scores are ordered by player name for these row-based labels, while all players tied for first remain champions. With fewer than four players, the promotion rows take priority where the zones overlap. The separate Relegated award above is shared by all players tied for the lowest score.
 
 ## Host controls and replay
+
+Use **Previous** on an award or the final table to go back one screen. From the first award, it returns to Game Over. Each award gets its full time again, and returning to the final table restarts the reveal. Scores stay the same. Resume a paused award before using **Previous** or **Next**.
 
 The host's controls are at the bottom-right of the TV screen. They include volume and mute, fullscreen, pause/resume, skip clip, skip table or award, and return to lobby. Returning to the lobby during a match requires confirmation and resets scores. **Play Again** keeps the players and selected round settings, resets their scores, and reshuffles the clips.
 

@@ -264,6 +264,10 @@ io.on('connection', (socket) => {
   socket.on('host:skip-leaderboard', () => {
     if (requireHost(socket)) game.skipLeaderboard();
   });
+  socket.on('host:previous-award', (callback?: (result: { ok: boolean }) => void) => {
+    const result = requireHost(socket) ? game.previousAward() : { ok: false };
+    callback?.(result);
+  });
   socket.on('host:play-again', (callback?: (result: { ok: boolean; error?: string }) => void) => {
     if (!requireHost(socket)) return callback?.({ ok: false, error: 'Host permission required.' });
     callback?.(game.playAgain());

@@ -1,18 +1,22 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 type SoundName = 'join' | 'count' | 'open' | 'close' | 'reveal' | 'score' | 'winner';
 
-export function useHostAudio() {
+export function useHostAudio(volume: number) {
   const contextRef = useRef<AudioContext | null>(null);
   const gainRef = useRef<GainNode | null>(null);
-  const mutedRef = useRef(false);
-  const volumeRef = useRef(0.55);
+  const volumeRef = useRef(volume);
+
+  useLayoutEffect(() => {
+    volumeRef.current = volume;
+    if (gainRef.current) gainRef.current.gain.value = volume;
+  }, [volume]);
 
   const ensure = useCallback(() => {
     if (!contextRef.current) {
       const context = new AudioContext();
       const gain = context.createGain();
-      gain.gain.value = mutedRef.current ? 0 : volumeRef.current;
+      gain.gain.value = volumeRef.current;
       gain.connect(context.destination);
       contextRef.current = context;
       gainRef.current = gain;
@@ -21,19 +25,9 @@ export function useHostAudio() {
     return contextRef.current;
   }, []);
 
-  const setMuted = useCallback((muted: boolean) => {
-    mutedRef.current = muted;
-    if (gainRef.current) gainRef.current.gain.value = muted ? 0 : volumeRef.current;
-  }, []);
-
-  const setVolume = useCallback((volume: number) => {
-    volumeRef.current = volume;
-    if (gainRef.current && !mutedRef.current) gainRef.current.gain.value = volume;
-  }, []);
-
   const tone = useCallback((frequency: number, duration: number, when = 0, type: OscillatorType = 'square', level = 0.32) => {
     const context = ensure();
-    if (mutedRef.current || !gainRef.current) return;
+    if (volumeRef.current === 0 || !gainRef.current) return;
     const oscillator = context.createOscillator();
     const localGain = context.createGain();
     oscillator.type = type;
@@ -64,5 +58,5 @@ export function useHostAudio() {
     }
   }, [tone]);
 
-  return useMemo(() => ({ unlock: ensure, play, setMuted, setVolume }), [ensure, play, setMuted, setVolume]);
+  return useMemo(() => ({ unlock: ensure, play }), [ensure, play]);
 }

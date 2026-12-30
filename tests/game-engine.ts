@@ -17,14 +17,41 @@ assert.equal(oneRound.setRoundCount(2).ok, false, 'unlisted round counts remain 
 assert.equal(oneRound.startGame().ok, true);
 assert.equal(oneRound.hostState('test').totalRounds, 1);
 oneRound.devAdvance(); oneRound.devAdvance();
+assert.equal(oneRound.hostState('test').waitingForPlayerName, 'Solo', 'a solo player is the only pending voter');
 const firstClip = clips.find((clip) => clip.id === oneRound.hostState('test').currentClip?.id);
 assert.ok(firstClip);
 assert.equal(oneRound.castVote(solo.player.id, firstClip.outcome).ok, true);
+assert.equal(oneRound.hostState('test').waitingForPlayerName, null, 'the final vote clears the prompt');
 oneRound.devAdvance(); oneRound.devAdvance(); oneRound.devAdvance();
 assert.equal(oneRound.playerState(solo.player.id).player?.score, 1);
 oneRound.devAdvance();
 assert.equal(oneRound.getPhase(), 'GAME_OVER', 'a one-round game ends after its only result');
 oneRound.returnToLobby();
+
+const voting = new GameEngine([clips[0]], () => {}, true);
+const voters = ['Alex', 'Casey', 'Drew'].map((name) => {
+  const joined = voting.joinPlayer(`voting-controller-token-${name}`, name);
+  assert.ok(joined.ok);
+  return joined.player;
+});
+assert.ok(voting.startGame().ok);
+voting.devAdvance();
+voting.devAdvance();
+assert.equal(voting.hostState('test').waitingForPlayerName, null);
+assert.ok(voting.castVote(voters[0].id, 'goal').ok);
+assert.equal(voting.hostState('test').waitingForPlayerName, null, 'two players still need to vote');
+voting.disconnectPlayer(voters[1].id);
+assert.equal(voting.hostState('test').waitingForPlayerName, 'Drew', 'offline players are excluded');
+voting.reconnect('voting-controller-token-Casey');
+assert.equal(voting.hostState('test').waitingForPlayerName, null, 'a reconnect can bring the pending count back to two');
+assert.ok(voting.castVote(voters[2].id, 'no_goal').ok);
+const waiting = voting.hostState('test');
+assert.deepEqual([waiting.voteCount, waiting.eligibleVoteCount, waiting.waitingForPlayerName], [2, 3, 'Casey']);
+assert.equal(waiting.reveal, null);
+assert.equal('waitingForPlayerName' in voting.playerState(voters[0].id), false);
+voting.devAdvance();
+assert.equal(voting.hostState('test').waitingForPlayerName, null, 'an expired vote no longer has a prompt');
+voting.returnToLobby();
 
 let changes = 0;
 const engine = new GameEngine(clips, () => { changes += 1; }, true);
@@ -95,6 +122,7 @@ assert.equal(engine.togglePause().paused, true);
 const pausedRemaining = engine.hostState('http://example.local/').awardRemainingMs;
 assert.ok(pausedRemaining !== null && pausedRemaining > 0);
 assert.equal(engine.skipLeaderboard().ok, false, 'paused awards cannot be advanced');
+assert.equal(engine.previousAward().ok, false, 'paused awards cannot be rewound');
 assert.equal(engine.togglePause().paused, false);
 assert.ok(engine.hostState('http://example.local/').awardDeadlineAt);
 assert.equal(engine.skipLeaderboard().ok, true);
@@ -107,8 +135,24 @@ assert.equal(engine.hostState('http://example.local/').finalRevealComplete, fals
 assert.equal(engine.playAgain().ok, false, 'play again waits for the final reveal');
 await new Promise((resolve) => setTimeout(resolve, GAME_CONFIG.finalRevealLeadMs + 150));
 assert.equal(engine.hostState('http://example.local/').finalRevealComplete, true);
+const standings = engine.hostState('http://example.local/').players;
+for (const previous of ['AWARD_CLAIRVOYENT', 'AWARD_HOT_STREAK', 'AWARD_RELEGATED', 'GAME_OVER']) {
+  assert.equal(engine.previousAward().ok, true);
+  const state = engine.hostState('http://example.local/');
+  assert.equal(state.phase, previous);
+  assert.deepEqual(state.players, standings);
+  assert.equal(state.finalRevealStartedAt, null);
+  assert.equal(state.finalRevealComplete, false);
+  if (previous !== 'GAME_OVER') assert.ok(state.awardDeadlineAt! - Date.now() > state.voteDurationMs - 200);
+}
+assert.equal(engine.previousAward().ok, false, 'cannot return to the scored rounds');
+engine.devAdvance();
+for (let i = 0; i < 3; i++) assert.equal(engine.skipLeaderboard().ok, true);
+assert.equal(engine.playAgain().ok, false, 'the new final reveal must finish first');
+await new Promise((resolve) => setTimeout(resolve, GAME_CONFIG.finalRevealLeadMs + 150));
 assert.equal(engine.playAgain().ok, true);
 assert.equal(engine.hostState('http://example.local/').phase, 'COUNTDOWN');
+assert.equal(engine.previousAward().ok, false, 'previous is unavailable during rounds');
 assert.equal(engine.playerState(first.player.id).player?.score, 0, 'play again resets scores and preserves the player');
 engine.returnToLobby();
 assert.equal(engine.hostState('http://example.local/').phase, 'LOBBY');
@@ -133,14 +177,18 @@ assert.equal(timedEngine.hostState('http://example.local/').gameOverRemainingMs,
 assert.equal(timedEngine.togglePause().paused, false);
 timedEngine.devAdvance();
 assert.equal(timedEngine.getPhase(), 'AWARD_RELEGATED');
-const deadline = timedEngine.hostState('http://example.local/').awardDeadlineAt;
-assert.ok(deadline && deadline - Date.now() > 7300 && deadline - Date.now() <= 7500, 'award lasts 1.5 times the selected voting duration');
-await new Promise((resolve) => setTimeout(resolve, 7650));
+function checkAwardDuration() {
+  const { awardDeadlineAt, voteDurationMs } = timedEngine.hostState('http://example.local/');
+  const duration = (awardDeadlineAt ?? 0) - Date.now();
+  assert.ok(duration > voteDurationMs - 300 && duration <= voteDurationMs, 'award uses the selected voting duration');
+}
+checkAwardDuration();
+await new Promise((resolve) => setTimeout(resolve, gameOverState.voteDurationMs + 150));
 assert.equal(timedEngine.getPhase(), 'AWARD_HOT_STREAK', 'award advances automatically');
-assert.ok((timedEngine.hostState('http://example.local/').awardDeadlineAt ?? 0) - Date.now() > 7300, 'second award also gets 1.5 times the voting duration');
+checkAwardDuration();
 assert.equal(timedEngine.skipLeaderboard().ok, true);
 assert.equal(timedEngine.getPhase(), 'AWARD_CLAIRVOYENT');
-assert.ok((timedEngine.hostState('http://example.local/').awardDeadlineAt ?? 0) - Date.now() > 7300, 'third award also gets 1.5 times the voting duration');
+checkAwardDuration();
 assert.equal(timedEngine.skipLeaderboard().ok, true);
 assert.equal(timedEngine.getPhase(), 'FINAL_RESULTS', 'last award advances to the final table');
 const finalState = timedEngine.playerState(timedPlayer.player.id);
@@ -161,6 +209,10 @@ if (!revealPlayer.ok) throw new Error('reveal player should join');
 const multiFinal = revealEngine.playerState(revealPlayer.player.id);
 assert.equal(multiFinal.phase, 'FINAL_RESULTS');
 assert.equal(multiFinal.finalRevealCompleteAt! - multiFinal.finalRevealStartedAt!, 6000, 'three rows reveal over six seconds');
+assert.equal(revealEngine.previousAward().ok, true, 'previous works mid-reveal');
+const rewound = revealEngine.playerState(revealPlayer.player.id);
+assert.equal(rewound.phase, 'AWARD_CLAIRVOYENT');
+assert.equal(rewound.finalRevealCompleteAt, null);
 revealEngine.returnToLobby();
 console.log('Award timing and final reveal tests passed.');
 

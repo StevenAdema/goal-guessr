@@ -25,12 +25,9 @@ export type ClipView = {
 };
 
 export type AwardKind = 'RELEGATED' | 'HOT_STREAK' | 'CLAIRVOYENT';
-export type AwardView = {
-  kind: AwardKind;
-  recipients: PublicPlayer[];
-  metric: string;
-  detail: string;
-};
+export type AwardView =
+  | { kind: AwardKind; recipients: PublicPlayer[]; metric: string; detail: string }
+  | { kind: 'CLAIRVOYENT'; recipients: PublicPlayer[]; soloCalls: { roundNumber: number; playerId: string; shot: string }[] };
 
 export type HostGameState = {
   phase: GamePhase;
@@ -67,6 +64,7 @@ export type HostGameState = {
   countdownEndsAt: number | null;
   voteCount: number;
   eligibleVoteCount: number;
+  waitingForPlayerName: string | null;
   reveal: { goal: VoteRevealPlayer[]; noGoal: VoteRevealPlayer[]; noVote: VoteRevealPlayer[] } | null;
   result: { outcome: Choice; winners: VoteRevealPlayer[] } | null;
   message: string | null;

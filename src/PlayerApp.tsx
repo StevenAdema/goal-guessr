@@ -4,7 +4,8 @@ import { io, type Socket } from 'socket.io-client';
 import type { AvatarStyle, Choice, Reaction } from '../shared/config.js';
 import type { JoinResponse, PlayerGameState } from '../shared/types.js';
 import { getSessionToken, secondsLeft, useNow } from './lib/helpers';
-import { FootballGraphic, Icon, Logo, ShirtAvatar } from './ui';
+import { FootballGraphic } from './FootballGraphic';
+import { Icon, Logo, ShirtAvatar } from './ui';
 
 function Connection({ connected }: { connected: boolean }) {
   return <div className={`mobile-connection ${connected ? 'online' : ''}`}><i /><span>{connected ? 'CONNECTED' : 'RECONNECTING'}</span></div>;
@@ -50,7 +51,7 @@ function WaitingRoom({ state, onJersey, onLeave, connected, leaving }: { state: 
   return <div className="controller-waiting">
     <div className="waiting-status"><span><i /> PLAYER CONFIRMED</span><b>READY</b></div>
     <div className="waiting-content">
-      <FootballGraphic className="waiting-football" />
+      <FootballGraphic className="waiting-football" animated={false} />
       <h1>YOU'RE IN.</h1>
       {player && avatar && <>
         <div className="waiting-player"><ShirtAvatar avatar={avatar} name={player.name} size="lg" /><div><span>PLAYER</span><b>{player.name}</b></div></div>

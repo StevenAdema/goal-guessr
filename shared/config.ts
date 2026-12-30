@@ -10,7 +10,6 @@ export const GAME_CONFIG = {
   videoFadeHoldMs: 500,
   resultDurationMs: 3_000,
   leaderboardDurationMs: 7_000,
-  awardDurationMultiplier: 1.5,
   countdownDurationMs: 3_000,
   finalRevealLeadMs: 2_000,
   finalRevealRowMs: 2_000,
